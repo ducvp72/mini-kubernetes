@@ -1,4 +1,5 @@
 using System.Globalization;
+using OrderService.Infrastructure.Persistence;
 using YamlDotNet.Core;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
@@ -87,6 +88,11 @@ public static class YamlConfigLoader
     /// </summary>
     public static ConfigLoadResult TryLoad(string? baseDirectory = null, Func<string, string?>? getEnv = null)
     {
+        if (getEnv is null)
+        {
+            DotEnvFileReader.LoadIfPresent();
+        }
+
         var envLookup = getEnv ?? Environment.GetEnvironmentVariable;
         var resolvedBaseDir = string.IsNullOrWhiteSpace(baseDirectory)
             ? ResolveBaseDirectory()

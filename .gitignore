@@ -4,6 +4,7 @@
 notes.md
 /doc/
 /.handoff
+.agents/
 
 # Agent worktrees
 .worktrees/
