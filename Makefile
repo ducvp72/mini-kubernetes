@@ -161,7 +161,7 @@ migrate-add-order: ## Scaffold new EF Core migration (usage: make migrate-add-or
 
 .PHONY: k8s-validate tf-validate
 
-k8s-validate: ## Validate Kubernetes kustomize overlays (staging & production)
+k8s-validate: ## Validate Kubernetes & Argo CD kustomize overlays (staging & production)
 	@found=0; \
 	for env in staging production; do \
 		dir="deploy/k8s/overlays/$$env"; \
@@ -171,6 +171,16 @@ k8s-validate: ## Validate Kubernetes kustomize overlays (staging & production)
 			kubectl kustomize "$$dir" >/dev/null; \
 		else \
 			echo "Overlay not present yet: $$dir (skipping)"; \
+		fi; \
+	done; \
+	for env in staging production; do \
+		dir="deploy/argocd/$$env"; \
+		if [ -d "$$dir" ]; then \
+			found=1; \
+			echo "Validating Argo CD overlay: $$dir"; \
+			kubectl kustomize "$$dir" >/dev/null; \
+		else \
+			echo "Argo CD overlay not present yet: $$dir (skipping)"; \
 		fi; \
 	done; \
 	if [ "$$found" -eq 0 ]; then \

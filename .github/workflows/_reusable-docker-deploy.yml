@@ -49,9 +49,13 @@ on:
       DOCKERHUB_TOKEN:
         description: Docker Hub Personal Access Token (secondary tracking mirror)
         required: false
+      GITOPS_TOKEN:
+        description: Optional Fine-Grained PAT (contents:write + bypass) for direct GitOps tag commits to protected branches; when unset, opens a GitOps PR with GITHUB_TOKEN
+        required: false
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   id-token: write
 
 jobs:
@@ -59,6 +63,8 @@ jobs:
     name: Docker Build Check (${{ inputs.service_name }})
     if: ${{ !inputs.push_image }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -98,11 +104,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.target_environment }}
     permissions:
-      contents: read
+      contents: write
+      pull-requests: write
       id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve image metadata, Dockerfile presence, and registry credentials
         id: meta
@@ -215,6 +224,83 @@ jobs:
           cache-from: type=gha,scope=${{ inputs.service_name }}
           cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
 
+      - name: Update GitOps Kustomize image tag
+        id: gitops
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr == 'true'
+        env:
+          SERVICE_NAME: ${{ inputs.service_name }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          NEW_TAG: ${{ steps.meta.outputs.env_prefix }}-${{ steps.meta.outputs.short_sha }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KUSTOMIZATION="deploy/k8s/overlays/${TARGET_ENV}/kustomization.yaml"
+          if [ ! -f "$KUSTOMIZATION" ] || ! yq -e '.images[] | select(.name == strenv(SERVICE_NAME))' "$KUSTOMIZATION" >/dev/null 2>&1; then
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "detail=No Kustomize image entry for ${SERVICE_NAME} in ${KUSTOMIZATION} yet" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          yq -i '(.images[] | select(.name == strenv(SERVICE_NAME))).newTag = strenv(NEW_TAG)' "$KUSTOMIZATION"
+          kubectl kustomize "deploy/k8s/overlays/${TARGET_ENV}" >/dev/null
+
+          if git diff --quiet "$KUSTOMIZATION"; then
+            echo "status=unchanged" >> "$GITHUB_OUTPUT"
+            echo "detail=${SERVICE_NAME} already at ${NEW_TAG}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -n "$GITOPS_TOKEN" ]; then
+            git remote set-url origin "https://x-access-token:${GITOPS_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git add "$KUSTOMIZATION"
+            git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+            pushed=false
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${TARGET_BRANCH}"; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt ${attempt} failed; rebasing onto origin/${TARGET_BRANCH}..."
+              git pull --rebase origin "$TARGET_BRANCH"
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "::error::Failed to push GitOps commit to ${TARGET_BRANCH} after 3 attempts"
+              exit 1
+            fi
+            echo "status=direct-push" >> "$GITHUB_OUTPUT"
+            echo "detail=Pushed ${NEW_TAG} directly to ${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
+          else
+            PR_BRANCH="gitops/${TARGET_ENV}-${SERVICE_NAME}"
+            git checkout -B "$PR_BRANCH"
+            git add "$KUSTOMIZATION"
+            git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+            git push origin "$PR_BRANCH" --force
+
+            PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+            PR_BODY="Automated GitOps image tag update from commit \`${GITHUB_SHA}\`.\n\n- **Service:** \`${SERVICE_NAME}\`\n- **Environment:** \`${TARGET_ENV}\`\n- **New Tag:** \`${NEW_TAG}\`"
+
+            EXISTING_PR=$(gh pr list --head "$PR_BRANCH" --base "$TARGET_BRANCH" --state open --json number --jq '.[0].number // empty')
+            if [ -n "$EXISTING_PR" ]; then
+              gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")"
+              PR_URL=$(gh pr view "$EXISTING_PR" --json url --jq '.url')
+              echo "status=pr-updated" >> "$GITHUB_OUTPUT"
+              echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
+            else
+              if PR_URL=$(gh pr create --base "$TARGET_BRANCH" --head "$PR_BRANCH" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")" 2>/dev/null); then
+                echo "status=pr-created" >> "$GITHUB_OUTPUT"
+                echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
+              else
+                echo "::warning::Unable to create GitOps PR automatically. Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General."
+                echo "status=pr-failed-permission" >> "$GITHUB_OUTPUT"
+                echo "detail=Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+          fi
+
       - name: Write job summary
         env:
           SERVICE_NAME: ${{ inputs.service_name }}
@@ -225,6 +311,8 @@ jobs:
           HAS_DOCKERHUB: ${{ steps.meta.outputs.has_dockerhub }}
           ENV_PREFIX: ${{ steps.meta.outputs.env_prefix }}
           SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          GITOPS_STATUS: ${{ steps.gitops.outputs.status }}
+          GITOPS_DETAIL: ${{ steps.gitops.outputs.detail }}
         run: |
           if [ "$EXISTS" != "true" ]; then
             cat <<EOF >> "$GITHUB_STEP_SUMMARY"
@@ -237,6 +325,7 @@ jobs:
           echo "### Image Push Summary — ${SERVICE_NAME} (${TARGET_ENV})" >> "$GITHUB_STEP_SUMMARY"
           if [ "$HAS_ACR" = "true" ]; then
             echo "- **Azure ACR (primary for AKS):** pushed \`${SERVICE_NAME}:${ENV_PREFIX}-${SHORT_SHA}\` and \`${SERVICE_NAME}:${ENV_PREFIX}-latest\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **GitOps Manifest Update:** \`${GITOPS_STATUS}\` (${GITOPS_DETAIL})" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "- **Azure ACR:** skipped (configure \`AZURE_CLIENT_ID\`, \`AZURE_TENANT_ID\`, \`AZURE_SUBSCRIPTION_ID\`, \`ACR_LOGIN_SERVER\` in env \`${TARGET_ENV}\`)" >> "$GITHUB_STEP_SUMMARY"
           fi

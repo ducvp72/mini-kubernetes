@@ -35,10 +35,19 @@ jobs:
       - name: Validate Docker Compose topology
         run: docker compose -f docker-compose.yml config -q
 
-      - name: Validate Kubernetes Kustomize overlays (if present)
+      - name: Validate Kubernetes & Argo CD Kustomize overlays (if present)
         run: |
           for env in staging production; do
             dir="deploy/k8s/overlays/${env}"
+            if [ -d "$dir" ]; then
+              echo "Validating ${dir}..."
+              kubectl kustomize "$dir" >/dev/null
+            else
+              echo "Skipping ${dir} (not present yet)"
+            fi
+          done
+          for env in staging production; do
+            dir="deploy/argocd/${env}"
             if [ -d "$dir" ]; then
               echo "Validating ${dir}..."
               kubectl kustomize "$dir" >/dev/null
