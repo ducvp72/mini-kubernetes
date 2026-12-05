@@ -1,0 +1,35 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: mini-k8s-prod
+
+resources:
+  - namespace.yaml
+  - ../../base
+
+images:
+  - name: order-service
+    newName: acrminik8sprod.azurecr.io/order-service
+    newTag: prod-latest
+
+patches:
+  - target:
+      kind: Deployment
+      name: order-service
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: order-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: order-service
+                env:
+                  - name: APP_ENV
+                    value: "production"
+                  - name: Swagger__Enabled
+                    value: "false"
+                  - name: Grpc__EnableReflection
+                    value: "false"

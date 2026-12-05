@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: mini-kubernetes
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Mini-Kubernetes polyglot microservices (staging & production)
+  sourceRepos:
+    - https://github.com/ducvp72/mini-kubernetes.git
+  destinations:
+    - namespace: mini-k8s-staging
+      server: https://kubernetes.default.svc
+    - namespace: mini-k8s-prod
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
