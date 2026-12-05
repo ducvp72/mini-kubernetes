@@ -7,7 +7,7 @@ resources:
 images:
   - name: order-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
-    newTag: staging-3882aeb
+    newTag: staging-19005f8
 patches:
   - target:
       kind: Deployment
