@@ -254,6 +254,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # GitOps auth mode:
+          # - If GITOPS_TOKEN (PAT with bypass permission) is set in Environment secrets -> push directly to target branch.
+          # - Otherwise -> fall back to built-in GH_TOKEN (github.token) to open a GitOps PR (auto-merged on staging, manual on production).
           if [ -n "$GITOPS_TOKEN" ]; then
             git remote set-url origin "https://x-access-token:${GITOPS_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
             git add "$KUSTOMIZATION"
@@ -274,6 +277,7 @@ jobs:
             echo "status=direct-push" >> "$GITHUB_OUTPUT"
             echo "detail=Pushed ${NEW_TAG} directly to ${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
           else
+            # Fallback mode using built-in GH_TOKEN (safe for protected branches without managing a PAT)
             PR_BRANCH="gitops/${TARGET_ENV}-${SERVICE_NAME}"
             git checkout -B "$PR_BRANCH"
             git add "$KUSTOMIZATION"
@@ -283,21 +287,35 @@ jobs:
             PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
             PR_BODY="Automated GitOps image tag update from commit \`${GITHUB_SHA}\`.\n\n- **Service:** \`${SERVICE_NAME}\`\n- **Environment:** \`${TARGET_ENV}\`\n- **New Tag:** \`${NEW_TAG}\`"
 
+            PR_STATUS=""
+            PR_URL=""
             EXISTING_PR=$(gh pr list --head "$PR_BRANCH" --base "$TARGET_BRANCH" --state open --json number --jq '.[0].number // empty')
             if [ -n "$EXISTING_PR" ]; then
               gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")"
               PR_URL=$(gh pr view "$EXISTING_PR" --json url --jq '.url')
-              echo "status=pr-updated" >> "$GITHUB_OUTPUT"
-              echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
+              PR_STATUS="pr-updated"
             else
               if PR_URL=$(gh pr create --base "$TARGET_BRANCH" --head "$PR_BRANCH" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")" 2>/dev/null); then
-                echo "status=pr-created" >> "$GITHUB_OUTPUT"
-                echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
+                PR_STATUS="pr-created"
               else
                 echo "::warning::Unable to create GitOps PR automatically. Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General."
                 echo "status=pr-failed-permission" >> "$GITHUB_OUTPUT"
                 echo "detail=Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General" >> "$GITHUB_OUTPUT"
               fi
+            fi
+
+            if [ -n "$PR_URL" ]; then
+              if [ "$TARGET_ENV" = "staging" ]; then
+                if gh pr merge "$PR_URL" --auto --squash --delete-branch 2>/dev/null; then
+                  PR_STATUS="${PR_STATUS}+auto-merge"
+                elif gh pr merge "$PR_URL" --squash --delete-branch 2>/dev/null; then
+                  PR_STATUS="${PR_STATUS}+merged"
+                else
+                  echo "::warning::Could not enable auto-merge for ${PR_URL} (enable 'Allow auto-merge' in Repo Settings -> General, or merge manually if a human review is required)."
+                fi
+              fi
+              echo "status=${PR_STATUS}" >> "$GITHUB_OUTPUT"
+              echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
             fi
           fi
 
