@@ -22,6 +22,8 @@ spec:
           labelSelector:
             matchLabels:
               app: order-service
+          matchLabelKeys:
+            - pod-template-hash
       containers:
         - name: order-service
           image: order-service:latest
@@ -104,7 +106,7 @@ metadata:
   labels:
     app: order-service
 spec:
-  minAvailable: 2
+  maxUnavailable: 1
   selector:
     matchLabels:
       app: order-service
