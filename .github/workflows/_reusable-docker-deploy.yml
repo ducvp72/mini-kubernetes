@@ -311,17 +311,31 @@ jobs:
 
             if [ -n "$PR_URL" ]; then
               if [ "$TARGET_ENV" = "staging" ]; then
-                if gh pr merge "$PR_URL" --auto --squash --delete-branch 2>&1; then
+                MERGED=false
+                if gh pr merge "$PR_URL" --auto --squash 2>&1; then
                   PR_STATUS="${PR_STATUS}+auto-merge"
-                elif gh pr merge "$PR_URL" --squash 2>&1; then
-                  PR_STATUS="${PR_STATUS}+merged"
-                  if git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
-                    if ! git push origin --delete "$PR_BRANCH" 2>&1; then
-                      echo "::warning::Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH} (check Repository Ruleset 'Restrict deletions' target branches)."
+                  for _ in 1 2 3 4 5; do
+                    sleep 3
+                    STATE=$(gh pr view "$PR_URL" --json state --jq '.state' 2>/dev/null || true)
+                    if [ "$STATE" = "MERGED" ]; then
+                      MERGED=true
+                      PR_STATUS="${PR_STATUS}+merged"
+                      break
                     fi
-                  fi
+                  done
+                elif gh pr merge "$PR_URL" --squash 2>&1; then
+                  MERGED=true
+                  PR_STATUS="${PR_STATUS}+merged"
                 else
                   echo "::warning::Could not enable auto-merge or merge ${PR_URL} (enable 'Allow auto-merge' in Repo Settings -> General, or merge manually if a human review is required)."
+                fi
+
+                if [ "$MERGED" = "true" ] && git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
+                  if git push origin --delete "$PR_BRANCH" 2>&1; then
+                    PR_STATUS="${PR_STATUS}+branch-deleted"
+                  else
+                    echo "::warning::Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH} (check Repository Ruleset 'Restrict deletions' target branches)."
+                  fi
                 fi
               fi
               echo "status=${PR_STATUS}" >> "$GITHUB_OUTPUT"
