@@ -278,11 +278,16 @@ jobs:
             echo "detail=Pushed ${NEW_TAG} directly to ${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
           else
             # Fallback mode using built-in GH_TOKEN (safe for protected branches without managing a PAT)
-            PR_BRANCH="gitops/${TARGET_ENV}-${SERVICE_NAME}"
-            git checkout -B "$PR_BRANCH"
-            git add "$KUSTOMIZATION"
-            git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
-            git push origin "$PR_BRANCH" --force
+            # Tag-scoped branch avoids force-pushing so global "Block force pushes" rulesets are respected.
+            PR_BRANCH="gitops/${TARGET_ENV}-${SERVICE_NAME}-${NEW_TAG}"
+            if git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
+              echo "Remote branch ${PR_BRANCH} already exists; reusing it without force-push."
+            else
+              git checkout -B "$PR_BRANCH"
+              git add "$KUSTOMIZATION"
+              git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+              git push origin "$PR_BRANCH"
+            fi
 
             PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
             PR_BODY="Automated GitOps image tag update from commit \`${GITHUB_SHA}\`.\n\n- **Service:** \`${SERVICE_NAME}\`\n- **Environment:** \`${TARGET_ENV}\`\n- **New Tag:** \`${NEW_TAG}\`"
