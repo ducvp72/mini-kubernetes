@@ -311,12 +311,17 @@ jobs:
 
             if [ -n "$PR_URL" ]; then
               if [ "$TARGET_ENV" = "staging" ]; then
-                if gh pr merge "$PR_URL" --auto --squash --delete-branch 2>/dev/null; then
+                if gh pr merge "$PR_URL" --auto --squash --delete-branch 2>&1; then
                   PR_STATUS="${PR_STATUS}+auto-merge"
-                elif gh pr merge "$PR_URL" --squash --delete-branch 2>/dev/null; then
+                elif gh pr merge "$PR_URL" --squash 2>&1; then
                   PR_STATUS="${PR_STATUS}+merged"
+                  if git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
+                    if ! git push origin --delete "$PR_BRANCH" 2>&1; then
+                      echo "::warning::Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH} (check Repository Ruleset 'Restrict deletions' target branches)."
+                    fi
+                  fi
                 else
-                  echo "::warning::Could not enable auto-merge for ${PR_URL} (enable 'Allow auto-merge' in Repo Settings -> General, or merge manually if a human review is required)."
+                  echo "::warning::Could not enable auto-merge or merge ${PR_URL} (enable 'Allow auto-merge' in Repo Settings -> General, or merge manually if a human review is required)."
                 fi
               fi
               echo "status=${PR_STATUS}" >> "$GITHUB_OUTPUT"
