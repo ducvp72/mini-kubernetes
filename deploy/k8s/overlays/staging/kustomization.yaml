@@ -1,17 +1,13 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-
 namespace: mini-k8s-staging
-
 resources:
   - namespace.yaml
   - ../../base
-
 images:
   - name: order-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
-    newTag: staging-latest
-
+    newTag: staging-3882aeb
 patches:
   - target:
       kind: Deployment
