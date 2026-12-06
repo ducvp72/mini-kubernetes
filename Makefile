@@ -173,7 +173,7 @@ k8s-validate: ## Validate Kubernetes & Argo CD kustomize overlays (staging & pro
 			echo "Overlay not present yet: $$dir (skipping)"; \
 		fi; \
 	done; \
-	for env in staging production; do \
+	for env in staging production addons; do \
 		dir="deploy/argocd/$$env"; \
 		if [ -d "$$dir" ]; then \
 			found=1; \

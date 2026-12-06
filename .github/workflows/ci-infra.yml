@@ -46,7 +46,7 @@ jobs:
               echo "Skipping ${dir} (not present yet)"
             fi
           done
-          for env in staging production; do
+          for env in staging production addons; do
             dir="deploy/argocd/${env}"
             if [ -d "$dir" ]; then
               echo "Validating ${dir}..."

@@ -4,6 +4,7 @@ namespace: mini-k8s-staging
 resources:
   - namespace.yaml
   - ../../base
+  - ingress.yaml
 images:
   - name: order-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
