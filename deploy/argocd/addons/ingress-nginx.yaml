@@ -57,6 +57,9 @@ spec:
             enabled: true
             serviceMonitor:
               enabled: true
+          extraArgs:
+            # Record metrics for IP-based / wildcard Ingresses without high-cardinality host label explosions
+            metrics-per-host: "false"
           admissionWebhooks:
             patch:
               enabled: true
