@@ -55,6 +55,8 @@ spec:
             use-forwarded-headers: "true"
           metrics:
             enabled: true
+            serviceMonitor:
+              enabled: true
           admissionWebhooks:
             patch:
               enabled: true

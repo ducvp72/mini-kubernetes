@@ -6,11 +6,14 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
-  description: Cluster-wide infrastructure add-ons (ingress-nginx)
+  description: Cluster-wide infrastructure add-ons (ingress-nginx, kube-prometheus-stack)
   sourceRepos:
     - https://kubernetes.github.io/ingress-nginx
+    - https://prometheus-community.github.io/helm-charts
   destinations:
     - namespace: ingress-nginx
+      server: https://kubernetes.default.svc
+    - namespace: monitoring
       server: https://kubernetes.default.svc
   clusterResourceWhitelist:
     - group: ""
@@ -23,6 +26,10 @@ spec:
       kind: ClusterRoleBinding
     - group: admissionregistration.k8s.io
       kind: ValidatingWebhookConfiguration
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
   namespaceResourceWhitelist:
     - group: "*"
       kind: "*"

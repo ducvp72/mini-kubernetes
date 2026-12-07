@@ -3,4 +3,5 @@ kind: Kustomization
 
 resources:
   - project-addons.yaml
+  - kube-prometheus-stack.yaml
   - ingress-nginx.yaml
