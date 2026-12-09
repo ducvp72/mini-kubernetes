@@ -1,0 +1,54 @@
+# Azure Pipelines — order-service (mirrors .github/workflows/ci-order-service.yml)
+# Shadow mode: triggers are disabled by default so GitHub Actions stays the primary CI.
+# To enable automatic triggers later, replace `trigger: none` / `pr: none` with:
+# trigger:
+#   branches:
+#     include: [develop, main]
+#   paths:
+#     include: [services/order-service, proto/order/v1, proto/webhook/v1, .azure-pipelines]
+# pr:
+#   branches:
+#     include: [develop, main]
+#   paths:
+#     include: [services/order-service, proto/order/v1, proto/webhook/v1, .azure-pipelines]
+
+trigger: none
+pr: none
+
+parameters:
+  - name: targetEnvironment
+    displayName: 'Target Environment'
+    type: string
+    default: 'staging'
+    values:
+      - staging
+      - production
+  - name: pushImage
+    displayName: 'Push Docker image to ACR'
+    type: boolean
+    default: false
+  - name: updateGitOps
+    displayName: 'Update GitOps Kustomize tag via GitHub PR'
+    type: boolean
+    default: false
+  - name: testFilter
+    displayName: 'Optional dotnet test --filter expression (empty runs all tests)'
+    type: string
+    default: ''
+
+jobs:
+  - template: templates/dotnet-ci.yml
+    parameters:
+      serviceName: 'order-service'
+      solutionPath: 'services/order-service/OrderService.sln'
+      testFilter: '${{ parameters.testFilter }}'
+
+  - template: templates/docker-deploy.yml
+    parameters:
+      dependsOn:
+        - DotNetCI
+      serviceName: 'order-service'
+      dockerfile: 'services/order-service/Dockerfile'
+      targetEnvironment: '${{ parameters.targetEnvironment }}'
+      pushImage: ${{ parameters.pushImage }}
+      updateGitOps: ${{ parameters.updateGitOps }}

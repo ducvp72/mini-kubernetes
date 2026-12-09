@@ -1,0 +1,50 @@
+# Azure Pipelines — webhook-service (mirrors .github/workflows/ci-webhook-service.yml)
+# Shadow mode: triggers are disabled by default so GitHub Actions stays the primary CI.
+# To enable automatic triggers later, replace `trigger: none` / `pr: none` with:
+# trigger:
+#   branches:
+#     include: [develop, main]
+#   paths:
+#     include: [services/webhook-service, proto/webhook/v1, .azure-pipelines]
+# pr:
+#   branches:
+#     include: [develop, main]
+#   paths:
+#     include: [services/webhook-service, proto/webhook/v1, .azure-pipelines]
+
+trigger: none
+pr: none
+
+parameters:
+  - name: targetEnvironment
+    displayName: 'Target Environment'
+    type: string
+    default: 'staging'
+    values:
+      - staging
+      - production
+  - name: pushImage
+    displayName: 'Push Docker image to ACR'
+    type: boolean
+    default: false
+  - name: updateGitOps
+    displayName: 'Update GitOps Kustomize tag via GitHub PR'
+    type: boolean
+    default: false
+
+jobs:
+  - template: templates/go-ci.yml
+    parameters:
+      serviceName: 'webhook-service'
+      workingDirectory: 'services/webhook-service'
+      goVersion: '1.26'
+
+  - template: templates/docker-deploy.yml
+    parameters:
+      dependsOn:
+        - GoCI
+      serviceName: 'webhook-service'
+      dockerfile: 'services/webhook-service/Dockerfile'
+      targetEnvironment: '${{ parameters.targetEnvironment }}'
+      pushImage: ${{ parameters.pushImage }}
+      updateGitOps: ${{ parameters.updateGitOps }}

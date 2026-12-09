@@ -1,0 +1,62 @@
+# Reusable template — Go Service CI (mirrors .github/workflows/_reusable-go-ci.yml)
+
+parameters:
+  - name: serviceName
+    type: string
+  - name: workingDirectory
+    type: string
+  - name: goVersion
+    type: string
+    default: '1.26'
+
+jobs:
+  - job: GoCI
+    displayName: 'Vet, Build & Test (${{ parameters.serviceName }})'
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+      - checkout: self
+
+      - bash: |
+          set -euo pipefail
+          if [ -f "${WORKING_DIR}/go.mod" ]; then
+            echo "##vso[task.setvariable variable=serviceExists]true"
+          else
+            echo "##vso[task.setvariable variable=serviceExists]false"
+            echo "Skipped ${SERVICE_NAME} CI: ${WORKING_DIR}/go.mod is not present on this branch yet."
+          fi
+        displayName: 'Check service exists on branch'
+        env:
+          SERVICE_NAME: ${{ parameters.serviceName }}
+          WORKING_DIR: ${{ parameters.workingDirectory }}
+
+      - task: GoTool@0
+        displayName: 'Setup Go (${{ parameters.goVersion }})'
+        condition: and(succeeded(), eq(variables['serviceExists'], 'true'))
+        inputs:
+          version: '${{ parameters.goVersion }}'
+
+      - bash: |
+          set -euo pipefail
+          go vet ./...
+        displayName: 'Go vet'
+        workingDirectory: ${{ parameters.workingDirectory }}
+        condition: and(succeeded(), eq(variables['serviceExists'], 'true'))
+
+      - bash: |
+          set -euo pipefail
+          go build ./...
+        displayName: 'Go build'
+        workingDirectory: ${{ parameters.workingDirectory }}
+        condition: and(succeeded(), eq(variables['serviceExists'], 'true'))
+
+      - bash: |
+          set -euo pipefail
+          go test -count=1 -short -race -coverprofile=coverage.out ./...
+          SUMMARY="$(go tool cover -func=coverage.out | tail -n 1)"
+          echo "Go Coverage (${SERVICE_NAME}): ${SUMMARY}"
+        displayName: 'Go test (race + coverage)'
+        workingDirectory: ${{ parameters.workingDirectory }}
+        condition: and(succeeded(), eq(variables['serviceExists'], 'true'))
+        env:
+          SERVICE_NAME: ${{ parameters.serviceName }}
