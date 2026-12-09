@@ -56,6 +56,12 @@ jobs:
             fi
           done
 
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
       - name: Validate Terraform stacks (if present)
         run: |
           if [ ! -d "infra/terraform" ]; then
