@@ -1,0 +1,30 @@
+# Copy to local gitignored `terraform.tfvars` (never commit real values)
+# Or supply secret values via environment variable: export TF_VAR_sql_admin_password="<strong-password>"
+
+# subscription_id    = "00000000-0000-0000-0000-000000000000"
+resource_group_name = "rg-mini-k8s-prod"
+location            = "southeastasia"
+aks_location        = "eastasia"
+aks_name            = "aks-mini-k8s-prod"
+aks_dns_prefix      = "aks-mini-k8s-prod"
+aks_node_count      = 2
+aks_vm_size         = "Standard_D2s_v5"
+enable_monitoring   = false
+enable_delete_lock  = true
+
+acr_name           = "acrminik8sprod"
+sql_server_name    = "sql-mini-k8s-prod"
+sql_database_name  = "mini_k8s_prod"
+sql_admin_login    = "sqladmin"
+sql_admin_password = "<SET_VIA_TF_VAR_OR_LOCAL_TFVARS>"
+
+sql_allowed_firewall_ips = {
+  # admin-workstation = { start_ip = "<YOUR_PUBLIC_IP>", end_ip = "<YOUR_PUBLIC_IP>" }
+  # aks-outbound      = { start_ip = "<AKS_OUTBOUND_IP>", end_ip = "<AKS_OUTBOUND_IP>" }
+}
+
+oidc_identity_name  = "mini-k8s-prod"
+github_oidc_subject = "repo:ducvp72/mini-kubernetes:environment:production"
+# Optional Azure DevOps Workload Identity Federation (leave null if using GitHub Actions only):
+# azdo_oidc_issuer  = "https://vstoken.dev.azure.com/<ORG_GUID>"
+# azdo_oidc_subject = "sc://<ORG_NAME>/mini-kubernetes/azure-mini-k8s-prod"

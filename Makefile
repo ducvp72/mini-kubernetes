@@ -195,6 +195,7 @@ tf-validate: ## Format-check and validate Terraform configurations
 		terraform fmt -check -recursive infra/terraform; \
 		for tfdir in $$(find infra/terraform -name '*.tf' -exec dirname {} \; | sort -u); do \
 			echo "Validating Terraform directory: $$tfdir"; \
+			terraform -chdir="$$tfdir" init -backend=false -input=false >/dev/null; \
 			terraform -chdir="$$tfdir" validate; \
 		done; \
 	fi
