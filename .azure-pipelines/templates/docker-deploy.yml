@@ -123,7 +123,7 @@ jobs:
               scriptLocation: 'inlineScript'
               inlineScript: |
                 set -euo pipefail
-                if [ -z "${ACR_LOGIN_SERVER:-}" ] || [ "${ACR_LOGIN_SERVER}" = '$(ACR_LOGIN_SERVER)' ]; then
+                if [ -z "${ACR_LOGIN_SERVER:-}" ] || [[ "${ACR_LOGIN_SERVER}" == '$('*')' ]]; then
                   echo "##[error]ACR_LOGIN_SERVER is not set in Variable Group mini-k8s-${TARGET_ENV}."
                   exit 1
                 fi
@@ -153,7 +153,7 @@ jobs:
           - ${{ if eq(parameters.updateGitOps, true) }}:
               - bash: |
                   set -euo pipefail
-                  if [ -z "${GH_TOKEN:-}" ] || [ "${GH_TOKEN}" = '$(GITHUB_GITOPS_TOKEN)' ]; then
+                  if [ -z "${GH_TOKEN:-}" ] || [[ "${GH_TOKEN}" == '$('*')' ]]; then
                     echo "##[error]GITHUB_GITOPS_TOKEN secret is not set in Variable Group mini-k8s-${TARGET_ENV}."
                     exit 1
                   fi

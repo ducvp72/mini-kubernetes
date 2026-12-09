@@ -7,7 +7,7 @@ parameters:
     type: string
   - name: testFilter
     type: string
-    default: ''
+    default: 'all'
   - name: dotnetVersion
     type: string
     default: '8.0.x'
@@ -58,7 +58,7 @@ jobs:
 
       - bash: |
           set -euo pipefail
-          if [ -n "${TEST_FILTER}" ]; then
+          if [ -n "${TEST_FILTER}" ] && [ "${TEST_FILTER}" != "all" ]; then
             echo "Running filtered tests: ${TEST_FILTER}"
             dotnet test "${SOLUTION_PATH}" \
               --no-build \

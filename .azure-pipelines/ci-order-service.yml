@@ -32,9 +32,12 @@ parameters:
     type: boolean
     default: false
   - name: testFilter
-    displayName: 'Optional dotnet test --filter expression (empty runs all tests)'
+    displayName: 'Dotnet test scope (all or TestCategory=Unit)'
     type: string
-    default: ''
+    default: 'all'
+    values:
+      - all
+      - TestCategory=Unit
 
 jobs:
   - template: templates/dotnet-ci.yml
