@@ -46,6 +46,7 @@ These pipelines mirror `.github/workflows/*.yml` 1-to-1 in **shadow mode** (`tri
 3. Add variables:
    - `ACR_LOGIN_SERVER` = `<your-acr-login-server>` (e.g. `acrminik8sstaging-....azurecr.io`)
    - *(Optional, only needed for Level 3 `updateGitOps: true`)* `GITHUB_GITOPS_TOKEN` = GitHub Fine-Grained PAT (`Contents: Read & Write`, `Pull requests: Read & Write` on `ducvp72/mini-kubernetes`), marked **Keep this value secret**.
+   - *(Optional, secondary Docker Hub tracking mirror)* `DOCKERHUB_USERNAME` = `<your-dockerhub-username>` and `DOCKERHUB_TOKEN` = Docker Hub Personal Access Token marked **Keep this value secret** (pushes `<username>/mini-k8s-<service>:<tag>`; skipped cleanly if unset).
 
 ### Step C — Register the 4 Pipelines in Azure DevOps
 In **Pipelines -> New pipeline -> GitHub -> `ducvp72/mini-kubernetes` -> Existing Azure Pipelines YAML file**:

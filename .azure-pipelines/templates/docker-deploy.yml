@@ -150,6 +150,38 @@ jobs:
               IMAGE_TAG: $(imageTag)
               LATEST_TAG: $(latestTag)
 
+          - bash: |
+              set -euo pipefail
+              if [ -z "${DOCKERHUB_USERNAME:-}" ] || [[ "${DOCKERHUB_USERNAME}" == '$('*')' ]] \
+                || [ -z "${DOCKERHUB_TOKEN:-}" ] || [[ "${DOCKERHUB_TOKEN}" == '$('*')' ]]; then
+                echo "Skipped Docker Hub mirror push (DOCKERHUB_USERNAME / DOCKERHUB_TOKEN not set in Variable Group mini-k8s-${TARGET_ENV})."
+                exit 0
+              fi
+
+              trap 'docker logout >/dev/null 2>&1 || true' EXIT
+              printf '%s' "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin
+
+              docker buildx create --use --name mini-k8s-builder || docker buildx use mini-k8s-builder
+              docker buildx build \
+                --platform "${PLATFORMS}" \
+                --file "${DOCKERFILE}" \
+                --push \
+                -t "${DOCKERHUB_USERNAME}/mini-k8s-${SERVICE_NAME}:${IMAGE_TAG}" \
+                -t "${DOCKERHUB_USERNAME}/mini-k8s-${SERVICE_NAME}:${LATEST_TAG}" \
+                "${CONTEXT}"
+            displayName: 'Push image to Docker Hub (tracking mirror)'
+            condition: and(succeeded(), eq(variables['dockerfileExists'], 'true'))
+            env:
+              SERVICE_NAME: ${{ parameters.serviceName }}
+              DOCKERFILE: ${{ parameters.dockerfile }}
+              CONTEXT: ${{ parameters.context }}
+              PLATFORMS: ${{ parameters.platforms }}
+              TARGET_ENV: ${{ parameters.targetEnvironment }}
+              DOCKERHUB_USERNAME: $(DOCKERHUB_USERNAME)
+              DOCKERHUB_TOKEN: $(DOCKERHUB_TOKEN)
+              IMAGE_TAG: $(imageTag)
+              LATEST_TAG: $(latestTag)
+
           - ${{ if eq(parameters.updateGitOps, true) }}:
               - bash: |
                   set -euo pipefail
@@ -212,7 +244,9 @@ jobs:
 
                   if [ -n "${PR_URL}" ] && [ "${TARGET_ENV}" = "staging" ]; then
                     MERGED=false
-                    if gh pr merge "${PR_URL}" --auto --squash 2>&1; then
+                    if gh pr merge "${PR_URL}" --squash 2>/dev/null; then
+                      MERGED=true
+                    elif gh pr merge "${PR_URL}" --auto --squash 2>&1; then
                       for _ in 1 2 3 4 5; do
                         sleep 3
                         STATE=$(gh pr view "${PR_URL}" --json state --jq '.state' 2>/dev/null || true)
@@ -221,12 +255,18 @@ jobs:
                           break
                         fi
                       done
-                    elif gh pr merge "${PR_URL}" --squash 2>&1; then
-                      MERGED=true
+                    else
+                      echo "##[warning]Could not merge or enable auto-merge on ${PR_URL}; merge manually if required."
                     fi
 
-                    if [ "${MERGED}" = "true" ] && git ls-remote --exit-code --heads origin "${PR_BRANCH}" >/dev/null 2>&1; then
-                      git push origin --delete "${PR_BRANCH}" || echo "##[warning]Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH}."
+                    if [ "${MERGED}" = "true" ]; then
+                      sleep 2
+                      if git ls-remote --exit-code --heads origin "${PR_BRANCH}" >/dev/null 2>&1; then
+                        git push origin --delete "${PR_BRANCH}" >/dev/null 2>&1 || true
+                        if git ls-remote --exit-code --heads origin "${PR_BRANCH}" >/dev/null 2>&1; then
+                          echo "##[warning]Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH}."
+                        fi
+                      fi
                     fi
                   fi
                 displayName: 'Update GitOps Kustomize image tag via GitHub PR'
