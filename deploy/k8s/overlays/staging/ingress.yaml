@@ -4,14 +4,20 @@ metadata:
   name: mini-k8s-staging-ingress
   annotations:
     nginx.ingress.kubernetes.io/load-balance: "round_robin"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "5"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "30"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "30"
     nginx.ingress.kubernetes.io/proxy-body-size: "1m"
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts:
+        - mini-k8s-staging.ducvp.site
+      secretName: cloudflare-origin-tls
   rules:
-    - http:
+    - host: mini-k8s-staging.ducvp.site
+      http:
         paths:
           # Staging debug endpoints for order-service HTTP (:8081).
           # Never exposed in production; once open-api is onboarded, add /api/v1/orders -> open-api:8080 here.
