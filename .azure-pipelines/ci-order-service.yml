@@ -1,38 +1,51 @@
 # Azure Pipelines — order-service (mirrors .github/workflows/ci-order-service.yml)
-# Shadow mode: triggers are disabled by default so GitHub Actions stays the primary CI.
-# To enable automatic triggers later, replace `trigger: none` / `pr: none` with:
+# Auto-CD enabled:
+# - PR to develop/main -> test (TestCategory=Unit) + dry-run Docker build check
+# - Push/merge to develop -> full tests + ACR/Docker Hub push + staging GitOps PR
+# - Push/merge to main -> full tests + ACR/Docker Hub push + production GitOps PR
+# - Manual run -> uses UI parameter selections
+
 trigger:
   branches:
     include: [develop, main]
   paths:
-    include: [services/order-service, proto/order/v1, proto/webhook/v1, .azure-pipelines]
+    include:
+      - services/order-service
+      - proto/order/v1
+      - proto/webhook/v1
+      - .azure-pipelines/ci-order-service.yml
+      - .azure-pipelines/templates/dotnet-ci.yml
+      - .azure-pipelines/templates/docker-deploy.yml
 pr:
   branches:
     include: [develop, main]
   paths:
-    include: [services/order-service, proto/order/v1, proto/webhook/v1, .azure-pipelines]
-
-# trigger: none
-# pr: none
+    include:
+      - services/order-service
+      - proto/order/v1
+      - proto/webhook/v1
+      - .azure-pipelines/ci-order-service.yml
+      - .azure-pipelines/templates/dotnet-ci.yml
+      - .azure-pipelines/templates/docker-deploy.yml
 
 parameters:
   - name: targetEnvironment
-    displayName: 'Target Environment'
+    displayName: 'Target Environment (Manual run override)'
     type: string
     default: 'staging'
     values:
       - staging
       - production
   - name: pushImage
-    displayName: 'Push Docker image to ACR'
+    displayName: 'Push Docker image to ACR (Manual run override)'
     type: boolean
     default: false
   - name: updateGitOps
-    displayName: 'Update GitOps Kustomize tag via GitHub PR'
+    displayName: 'Update GitOps Kustomize tag via GitHub PR (Manual run override)'
     type: boolean
     default: false
   - name: testFilter
-    displayName: 'Dotnet test scope (all or TestCategory=Unit)'
+    displayName: 'Dotnet test scope (Manual run override)'
     type: string
     default: 'all'
     values:
@@ -44,7 +57,12 @@ jobs:
     parameters:
       serviceName: 'order-service'
       solutionPath: 'services/order-service/OrderService.sln'
-      testFilter: '${{ parameters.testFilter }}'
+      ${{ if eq(variables['Build.Reason'], 'Manual') }}:
+        testFilter: '${{ parameters.testFilter }}'
+      ${{ elseif eq(variables['Build.Reason'], 'PullRequest') }}:
+        testFilter: 'TestCategory=Unit'
+      ${{ else }}:
+        testFilter: 'all'
 
   - template: templates/docker-deploy.yml
     parameters:
@@ -52,6 +70,19 @@ jobs:
         - DotNetCI
       serviceName: 'order-service'
       dockerfile: 'services/order-service/Dockerfile'
-      targetEnvironment: '${{ parameters.targetEnvironment }}'
-      pushImage: ${{ parameters.pushImage }}
-      updateGitOps: ${{ parameters.updateGitOps }}
+      ${{ if eq(variables['Build.Reason'], 'Manual') }}:
+        targetEnvironment: '${{ parameters.targetEnvironment }}'
+        pushImage: ${{ parameters.pushImage }}
+        updateGitOps: ${{ parameters.updateGitOps }}
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main')) }}:
+        targetEnvironment: 'production'
+        pushImage: true
+        updateGitOps: true
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/develop')) }}:
+        targetEnvironment: 'staging'
+        pushImage: true
+        updateGitOps: true
+      ${{ else }}:
+        targetEnvironment: 'staging'
+        pushImage: false
+        updateGitOps: false

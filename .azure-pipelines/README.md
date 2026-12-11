@@ -1,6 +1,12 @@
-# Azure Pipelines — Shadow CI/CD (`mini-kubernetes`)
+# Azure Pipelines — CI/CD (`mini-kubernetes`)
 
-These pipelines mirror `.github/workflows/*.yml` 1-to-1 in **shadow mode** (`trigger: none` and `pr: none` by default) so GitHub Actions stays the active CI/CD system and Azure Pipelines never collides with it until you manually run a pipeline or enable triggers.
+These pipelines mirror `.github/workflows/*.yml` 1-to-1 with **automatic CI/CD enabled**:
+- **PRs to `develop` / `main`:** build, unit test, and dry-run Docker image verification (`pushImage: false`, `updateGitOps: false`).
+- **Push / merge to `develop`:** full test suite, ACR + optional Docker Hub push (`staging-<sha>`), and auto-merged `staging` GitOps PR for Argo CD.
+- **Push / merge to `main`:** full test suite, ACR + optional Docker Hub push (`prod-<sha>`), and manual-review `production` GitOps PR.
+- **Manual run (`Run pipeline`):** respects your UI parameter overrides (`targetEnvironment`, `pushImage`, `updateGitOps`, `testFilter`).
+
+> **Avoid double CI runs:** Disable the matching workflows (`ci-order-service.yml`, `ci-open-api.yml`, `ci-webhook-service.yml`, `ci-infra.yml`) under GitHub -> **Actions -> `...` -> Disable workflow** while running Azure Pipelines automatically.
 
 ---
 
