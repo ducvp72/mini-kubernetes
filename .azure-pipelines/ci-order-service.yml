@@ -6,6 +6,7 @@
 # - Manual run -> uses UI parameter selections
 
 trigger:
+  batch: true
   branches:
     include: [develop, main]
   paths:
@@ -17,6 +18,7 @@ trigger:
       - .azure-pipelines/templates/dotnet-ci.yml
       - .azure-pipelines/templates/docker-deploy.yml
 pr:
+  autoCancel: true
   branches:
     include: [develop, main]
   paths:

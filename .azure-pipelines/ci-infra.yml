@@ -2,6 +2,7 @@
 # Auto-CI enabled on PRs and pushes to develop/main for infra and deployment paths.
 
 trigger:
+  batch: true
   branches:
     include: [develop, main]
   paths:
@@ -11,6 +12,7 @@ trigger:
       - docker-compose.yml
       - .azure-pipelines/ci-infra.yml
 pr:
+  autoCancel: true
   branches:
     include: [develop, main]
   paths:
