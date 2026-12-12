@@ -1,0 +1,87 @@
+# Azure Pipelines — order-web (React 18 + Hooks SPA)
+# Auto-CD enabled:
+# - PR to develop/main -> Node 22 Vitest + dry-run Docker build check
+# - Push/merge to develop -> ACR/Docker Hub push + staging GitOps PR
+# - Push/merge to main -> ACR/Docker Hub push + production GitOps PR
+# - Manual run -> uses UI parameter selections
+
+trigger:
+  batch: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - apps/order-web
+      - .azure-pipelines/ci-order-web.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+pr:
+  autoCancel: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - apps/order-web
+      - .azure-pipelines/ci-order-web.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+
+parameters:
+  - name: targetEnvironment
+    displayName: 'Target Environment (Manual run override)'
+    type: string
+    default: 'staging'
+    values:
+      - staging
+      - production
+  - name: pushImage
+    displayName: 'Push Docker image to ACR (Manual run override)'
+    type: boolean
+    default: false
+  - name: updateGitOps
+    displayName: 'Update GitOps Kustomize tag via GitHub PR (Manual run override)'
+    type: boolean
+    default: false
+
+jobs:
+  - job: NodeCI
+    displayName: 'Build & Test (order-web)'
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+      - checkout: self
+
+      - task: NodeTool@0
+        displayName: 'Setup Node.js 22.x'
+        inputs:
+          versionSpec: '22.x'
+
+      - bash: |
+          set -euo pipefail
+          cd apps/order-web
+          npm ci
+          npm test
+          npm run build
+        displayName: 'Install, test (Vitest) & Vite build'
+
+  - template: templates/docker-deploy.yml
+    parameters:
+      dependsOn:
+        - NodeCI
+      serviceName: 'order-web'
+      dockerfile: 'apps/order-web/Dockerfile'
+      context: 'apps/order-web'
+      ${{ if eq(variables['Build.Reason'], 'Manual') }}:
+        targetEnvironment: '${{ parameters.targetEnvironment }}'
+        pushImage: ${{ parameters.pushImage }}
+        updateGitOps: ${{ parameters.updateGitOps }}
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main')) }}:
+        targetEnvironment: 'production'
+        pushImage: true
+        updateGitOps: true
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/develop')) }}:
+        targetEnvironment: 'staging'
+        pushImage: true
+        updateGitOps: true
+      ${{ else }}:
+        targetEnvironment: 'staging'
+        pushImage: false
+        updateGitOps: false

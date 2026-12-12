@@ -40,6 +40,12 @@ spec:
                 secretKeyRef:
                   name: order-service-db-secret
                   key: OrderDb
+            - name: Kafka__OrderUpdatedTopic
+              value: "order.updated"
+            - name: InvoiceStorage__Enabled
+              value: "true"
+            - name: InvoiceStorage__ContainerName
+              value: "invoices"
             - name: Swagger__Enabled
               value: "false"
             - name: Grpc__EnableReflection

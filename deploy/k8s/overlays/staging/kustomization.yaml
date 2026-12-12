@@ -9,6 +9,21 @@ images:
   - name: order-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
     newTag: staging-22536b5
+  - name: open-api
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/open-api
+    newTag: staging-latest
+  - name: webhook-service
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/webhook-service
+    newTag: staging-latest
+  - name: squid-proxy
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/squid-proxy
+    newTag: staging-latest
+  - name: order-web
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-web
+    newTag: staging-latest
+  - name: order-admin
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-admin
+    newTag: staging-latest
 patches:
   - target:
       kind: Deployment
@@ -30,3 +45,5 @@ patches:
                     value: "true"
                   - name: Grpc__EnableReflection
                     value: "true"
+                  - name: InvoiceStorage__ServiceUri
+                    value: "https://stminik8sstaging.blob.core.windows.net"

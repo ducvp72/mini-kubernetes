@@ -42,3 +42,31 @@ spec:
                 name: order-service
                 port:
                   number: 8081
+          - path: /api/v1/orders
+            pathType: Prefix
+            backend:
+              service:
+                name: open-api
+                port:
+                  number: 8080
+          - path: /web-api
+            pathType: Prefix
+            backend:
+              service:
+                name: order-web
+                port:
+                  number: 80
+          - path: /admin
+            pathType: Prefix
+            backend:
+              service:
+                name: order-admin
+                port:
+                  number: 3001
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: order-web
+                port:
+                  number: 80

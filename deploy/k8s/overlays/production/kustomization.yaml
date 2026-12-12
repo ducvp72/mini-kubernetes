@@ -11,6 +11,21 @@ images:
   - name: order-service
     newName: acrminik8sprod.azurecr.io/order-service
     newTag: prod-latest
+  - name: open-api
+    newName: acrminik8sprod.azurecr.io/open-api
+    newTag: prod-latest
+  - name: webhook-service
+    newName: acrminik8sprod.azurecr.io/webhook-service
+    newTag: prod-latest
+  - name: squid-proxy
+    newName: acrminik8sprod.azurecr.io/squid-proxy
+    newTag: prod-latest
+  - name: order-web
+    newName: acrminik8sprod.azurecr.io/order-web
+    newTag: prod-latest
+  - name: order-admin
+    newName: acrminik8sprod.azurecr.io/order-admin
+    newTag: prod-latest
 
 patches:
   - target:
@@ -33,3 +48,5 @@ patches:
                     value: "false"
                   - name: Grpc__EnableReflection
                     value: "false"
+                  - name: InvoiceStorage__ServiceUri
+                    value: "https://stminik8sprod.blob.core.windows.net"

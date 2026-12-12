@@ -1,0 +1,124 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: squid-proxy-config
+  labels:
+    app: squid-proxy
+data:
+  squid.conf: |
+    http_port 3128
+
+    acl localnet src 10.0.0.0/8
+    acl localnet src 172.16.0.0/12
+    acl localnet src 192.168.0.0/16
+    acl localnet src 100.64.0.0/10
+    acl localnet src fc00::/7
+    acl localnet src fe80::/10
+
+    acl SSL_ports port 443
+    acl Safe_ports port 80
+    acl Safe_ports port 443
+
+    acl blocked_infra_ports port 1433 9092 9644 5001 5002 10000 10001 10002 27017 6379
+
+    acl blocked_imds dst 169.254.169.254/32
+    acl blocked_ssrf dst 10.0.0.0/8
+    acl blocked_ssrf dst 172.16.0.0/12
+    acl blocked_ssrf dst 192.168.0.0/16
+    acl blocked_ssrf dst 100.64.0.0/10
+    acl blocked_ssrf dst 169.254.0.0/16
+    acl blocked_ssrf dst 127.0.0.0/8
+    acl blocked_ssrf dst 0.0.0.0/8
+    acl blocked_ssrf dst ::1/128
+    acl blocked_ssrf dst fc00::/7
+    acl blocked_ssrf dst fe80::/10
+
+    http_access deny blocked_imds
+    http_access deny blocked_ssrf
+    http_access deny blocked_infra_ports
+    http_access deny !Safe_ports
+    http_access deny CONNECT !SSL_ports
+
+    http_access allow localnet
+    http_access allow localhost
+    http_access deny all
+
+    cache deny all
+    forwarded_for delete
+    via off
+    httpd_suppress_version_string on
+
+    pid_filename none
+    access_log stdio:/dev/stdout
+    cache_log stdio:/dev/stderr
+    cache_store_log none
+    logfile_rotate 0
+    shutdown_lifetime 5 seconds
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: squid-proxy
+  labels:
+    app: squid-proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: squid-proxy
+  template:
+    metadata:
+      labels:
+        app: squid-proxy
+    spec:
+      containers:
+        - name: squid-proxy
+          image: squid-proxy:latest
+          imagePullPolicy: Always
+          ports:
+            - name: proxy
+              containerPort: 3128
+          volumeMounts:
+            - name: squid-config
+              mountPath: /etc/squid/squid.conf
+              subPath: squid.conf
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: proxy
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+      volumes:
+        - name: squid-config
+          configMap:
+            name: squid-proxy-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: squid-proxy
+  labels:
+    app: squid-proxy
+spec:
+  type: ClusterIP
+  selector:
+    app: squid-proxy
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+      protocol: TCP

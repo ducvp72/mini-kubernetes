@@ -9,6 +9,7 @@ trigger:
     include:
       - deploy
       - infra/terraform
+      - infra/squid
       - docker-compose.yml
       - .azure-pipelines/ci-infra.yml
 pr:
@@ -19,6 +20,7 @@ pr:
     include:
       - deploy
       - infra/terraform
+      - infra/squid
       - docker-compose.yml
       - .azure-pipelines/ci-infra.yml
 
