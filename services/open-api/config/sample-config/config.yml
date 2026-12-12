@@ -1,0 +1,37 @@
+# Sample configuration template for open-api (.NET 8 REST gateway).
+# Copy or mount this file via CONFIG_PATH, or select an environment via APP_ENV (local | staging | production).
+# Environment variables (e.g., OrderService__Address, RateLimiting__PermitLimit, ASPNETCORE_URLS)
+# override values loaded from this file. Never store real secrets in YAML files.
+
+server:
+  port: 8080
+  allowedHosts: "*"
+
+orderService:
+  # Required: gRPC h2c endpoint of order-service (http:// or https://)
+  address: "http://<order-service-host>:5001"
+  # Required: per-RPC deadline in seconds (1-60)
+  timeoutSeconds: 5
+  # gRPC transient-failure retry policy (0-5)
+  maxRetryAttempts: 2
+  # Initial retry backoff in milliseconds (10-5000)
+  initialBackoffMs: 50
+  # Maximum retry backoff in milliseconds (50-10000, >= initialBackoffMs)
+  maxBackoffMs: 500
+
+rateLimiting:
+  # Required: max permitted API requests per window (1-1000000)
+  permitLimit: 1000
+  # Required: fixed window duration in seconds (1-3600)
+  windowSeconds: 1
+  # Max queued requests before shedding with HTTP 429 (0-100000)
+  queueLimit: 0
+
+swagger:
+  # Enable /swagger UI and /swagger/v1/swagger.json (override with Swagger__Enabled)
+  enabled: true
+
+logging:
+  default: "Information"
+  microsoftAspNetCore: "Warning"
+  grpc: "Warning"

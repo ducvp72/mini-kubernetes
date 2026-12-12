@@ -1,0 +1,9 @@
+# Production Kubernetes defaults for webhook-service.
+grpc_port: 5002
+health_port: 8082
+max_concurrent_callbacks: 256
+callback_timeout_ms: 3000
+callback_max_attempts: 4
+callback_base_backoff_ms: 200
+shutdown_timeout_ms: 20000
+swagger_enabled: false

@@ -1,0 +1,26 @@
+# Staging Kubernetes (AKS) configuration for open-api.
+# Mounted or selected via APP_ENV=staging (or CONFIG_PATH from a ConfigMap).
+
+server:
+  port: 8080
+  allowedHosts: "*"
+
+orderService:
+  address: "http://order-service.mini-k8s-staging.svc.cluster.local:5001"
+  timeoutSeconds: 5
+  maxRetryAttempts: 2
+  initialBackoffMs: 50
+  maxBackoffMs: 500
+
+rateLimiting:
+  permitLimit: 2000
+  windowSeconds: 1
+  queueLimit: 0
+
+swagger:
+  enabled: true
+
+logging:
+  default: "Information"
+  microsoftAspNetCore: "Warning"
+  grpc: "Warning"

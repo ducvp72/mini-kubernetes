@@ -1,0 +1,9 @@
+# Local development and Docker Compose defaults for webhook-service.
+grpc_port: 5002
+health_port: 8082
+max_concurrent_callbacks: 64
+callback_timeout_ms: 3000
+callback_max_attempts: 3
+callback_base_backoff_ms: 100
+shutdown_timeout_ms: 10000
+swagger_enabled: true
