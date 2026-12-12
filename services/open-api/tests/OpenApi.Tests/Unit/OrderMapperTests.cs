@@ -124,7 +124,7 @@ public sealed class OrderMapperTests
             HasNext = true,
             HasPrev = false
         };
-        proto.Items.Add(new OrderSummary
+        proto.Items.Add(new OrderItem
         {
             OrderCode = "ord-a",
             CustomerId = "cust-a",

@@ -124,7 +124,7 @@ public sealed class OrderGrpcService : MiniK8s.Contracts.Order.V1.OrderService.O
 
             foreach (var item in result.Items)
             {
-                response.Items.Add(new OrderSummary
+                response.Items.Add(new OrderItem
                 {
                     OrderCode = item.OrderCode,
                     CustomerId = item.CustomerId,
