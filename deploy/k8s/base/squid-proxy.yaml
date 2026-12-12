@@ -44,6 +44,8 @@ data:
     http_access deny all
 
     cache deny all
+    cache_mem 0 MB
+    max_filedescriptors 4096
     forwarded_for delete
     via off
     httpd_suppress_version_string on
@@ -68,6 +70,8 @@ spec:
       app: squid-proxy
   template:
     metadata:
+      annotations:
+        checksum/config: "v2-max-fd-4096"
       labels:
         app: squid-proxy
     spec:
@@ -101,7 +105,7 @@ spec:
               memory: 64Mi
             limits:
               cpu: 200m
-              memory: 128Mi
+              memory: 256Mi
       volumes:
         - name: squid-config
           configMap:
