@@ -21,7 +21,7 @@ images:
     newTag: staging-12ed2ef
   - name: order-web
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-web
-    newTag: staging-493c7a2
+    newTag: staging-12ed2ef
   - name: order-admin
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-admin
     newTag: staging-493c7a2
