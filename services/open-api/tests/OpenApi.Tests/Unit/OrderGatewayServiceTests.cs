@@ -148,7 +148,7 @@ public sealed class OrderGatewayServiceTests
             HasNext = true,
             HasPrev = true
         };
-        protoResp.Items.Add(new OrderSummary
+        protoResp.Items.Add(new OrderItem
         {
             OrderCode = "ord-1",
             CustomerId = "cust-1",

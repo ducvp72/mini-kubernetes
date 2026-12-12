@@ -81,7 +81,7 @@ public static class OrderMapper
             response.HasPrev);
     }
 
-    public static OrderSummaryHttpResponse ToSummaryHttpResponse(OrderSummary summary)
+    public static OrderSummaryHttpResponse ToSummaryHttpResponse(OrderItem summary)
     {
         ArgumentNullException.ThrowIfNull(summary);
 

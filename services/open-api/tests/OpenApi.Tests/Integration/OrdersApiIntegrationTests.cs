@@ -219,7 +219,7 @@ public sealed class OrdersApiIntegrationTests
             HasNext = true,
             HasPrev = true
         };
-        grpcResponse.Items.Add(new OrderSummary
+        grpcResponse.Items.Add(new OrderItem
         {
             OrderCode = "ord-page-1",
             CustomerId = "cust-p",

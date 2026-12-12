@@ -16,6 +16,8 @@ service OrderService {
   rpc CreateOrder(CreateOrderRequest) returns (CreateOrderResponse);
   rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
+  rpc UpdateOrder(UpdateOrderRequest) returns (UpdateOrderResponse);
+  rpc GetOrderInvoice(GetOrderInvoiceRequest) returns (GetOrderInvoiceResponse);
 }
 
 message CreateOrderRequest {
@@ -51,11 +53,19 @@ message ListOrdersRequest {
 }
 
 message ListOrdersResponse {
-  repeated OrderSummary items = 1;
+  repeated OrderItem items = 1;
   string next_cursor = 2;
   string prev_cursor = 3;
   bool has_next = 4;
   bool has_prev = 5;
+}
+
+message InvoiceInfo {
+  string blob_name = 1;
+  uint32 version = 2;
+  int64 generated_at_unix_ms = 3;
+  string content_type = 4;
+  string download_path = 5;
 }
 
 message OrderItem {
@@ -69,15 +79,29 @@ message OrderItem {
   string callback_url = 8;
   int64 created_at_unix_ms = 9;
   int64 updated_at_unix_ms = 10;
+  InvoiceInfo invoice = 11;
 }
 
-message OrderSummary {
+message UpdateOrderRequest {
   string order_code = 1;
-  string customer_id = 2;
-  string sku = 3;
-  uint32 quantity = 4;
-  string unit_price = 5;
-  string total_amount = 6;
-  OrderStatus status = 7;
-  int64 created_at_unix_ms = 8;
+  string sku = 2;
+  uint32 quantity = 3;
+  string unit_price = 4;
+  string callback_url = 5;
+  OrderStatus status = 6;
+}
+
+message UpdateOrderResponse {
+  OrderItem order = 1;
+}
+
+message GetOrderInvoiceRequest {
+  string order_code = 1;
+}
+
+message GetOrderInvoiceResponse {
+  bytes content = 1;
+  string content_type = 2;
+  string file_name = 3;
+  InvoiceInfo invoice = 4;
 }

@@ -29,6 +29,8 @@ public sealed class GrpcSwaggerDocumentFilterTests
         Assert.That(doc.Paths.ContainsKey("/order.v1.OrderService/CreateOrder"), Is.True);
         Assert.That(doc.Paths.ContainsKey("/order.v1.OrderService/GetOrder"), Is.True);
         Assert.That(doc.Paths.ContainsKey("/order.v1.OrderService/ListOrders"), Is.True);
+        Assert.That(doc.Paths.ContainsKey("/order.v1.OrderService/UpdateOrder"), Is.True);
+        Assert.That(doc.Paths.ContainsKey("/order.v1.OrderService/GetOrderInvoice"), Is.True);
 
         Assert.That(doc.Components.Schemas.ContainsKey("CreateOrderRequest"), Is.True);
         Assert.That(doc.Components.Schemas.ContainsKey("CreateOrderResponse"), Is.True);
@@ -36,8 +38,13 @@ public sealed class GrpcSwaggerDocumentFilterTests
         Assert.That(doc.Components.Schemas.ContainsKey("GetOrderResponse"), Is.True);
         Assert.That(doc.Components.Schemas.ContainsKey("ListOrdersRequest"), Is.True);
         Assert.That(doc.Components.Schemas.ContainsKey("ListOrdersResponse"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("UpdateOrderRequest"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("UpdateOrderResponse"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("GetOrderInvoiceRequest"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("GetOrderInvoiceResponse"), Is.True);
         Assert.That(doc.Components.Schemas.ContainsKey("OrderItem"), Is.True);
-        Assert.That(doc.Components.Schemas.ContainsKey("OrderSummary"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("InvoiceInfo"), Is.True);
+        Assert.That(doc.Components.Schemas.ContainsKey("OrderSummary"), Is.False);
         Assert.That(doc.Components.Schemas.ContainsKey("OrderStatus"), Is.True);
 
         var createOp = doc.Paths["/order.v1.OrderService/CreateOrder"].Operations[OperationType.Post];
