@@ -9,7 +9,7 @@ resources:
 images:
   - name: order-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
-    newTag: staging-c351dc5
+    newTag: staging-12ed2ef
   - name: open-api
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/open-api
     newTag: staging-latest
