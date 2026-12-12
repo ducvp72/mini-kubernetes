@@ -12,7 +12,7 @@ images:
     newTag: staging-12ed2ef
   - name: open-api
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/open-api
-    newTag: staging-latest
+    newTag: staging-12ed2ef
   - name: webhook-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/webhook-service
     newTag: staging-latest
