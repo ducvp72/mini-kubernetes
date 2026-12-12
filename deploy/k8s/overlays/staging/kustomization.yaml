@@ -15,7 +15,7 @@ images:
     newTag: staging-latest
   - name: webhook-service
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/webhook-service
-    newTag: staging-latest
+    newTag: staging-12ed2ef
   - name: squid-proxy
     newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/squid-proxy
     newTag: staging-25bd907
