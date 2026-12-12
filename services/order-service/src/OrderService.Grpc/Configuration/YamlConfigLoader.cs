@@ -157,6 +157,7 @@ public static class YamlConfigLoader
         config.Kafka ??= new KafkaConfig();
         config.Outbox ??= new OutboxConfig();
         config.WebhookClient ??= new WebhookClientConfig();
+        config.InvoiceStorage ??= new InvoiceStorageConfig();
         config.Grpc ??= new GrpcConfig();
         config.Health ??= new PortConfig();
         config.Swagger ??= new SwaggerConfig();
@@ -177,6 +178,7 @@ public static class YamlConfigLoader
 
         OverrideString(getEnv, "Kafka__BootstrapServers", v => config.Kafka.BootstrapServers = v);
         OverrideString(getEnv, "Kafka__Topic", v => config.Kafka.Topic = v);
+        OverrideString(getEnv, "Kafka__OrderUpdatedTopic", v => config.Kafka.OrderUpdatedTopic = v);
         OverrideString(getEnv, "Kafka__ConsumerGroupId", v => config.Kafka.ConsumerGroupId = v);
         OverrideInt(getEnv, "Kafka__LingerMs", "Kafka.LingerMs", v => config.Kafka.LingerMs = v, errors);
         OverrideInt(getEnv, "Kafka__BatchSizeBytes", "Kafka.BatchSizeBytes", v => config.Kafka.BatchSizeBytes = v, errors);
@@ -188,6 +190,13 @@ public static class YamlConfigLoader
 
         OverrideString(getEnv, "WebhookClient__Address", v => config.WebhookClient.Address = v);
         OverrideInt(getEnv, "WebhookClient__TimeoutSeconds", "WebhookClient.TimeoutSeconds", v => config.WebhookClient.TimeoutSeconds = v, errors);
+
+        OverrideBool(getEnv, "InvoiceStorage__Enabled", "InvoiceStorage.Enabled", v => config.InvoiceStorage.Enabled = v, errors);
+        OverrideString(getEnv, "InvoiceStorage__ServiceUri", v => config.InvoiceStorage.ServiceUri = v);
+        OverrideString(getEnv, "InvoiceStorage__ConnectionString", v => config.InvoiceStorage.ConnectionString = v);
+        OverrideString(getEnv, "InvoiceStorage__ContainerName", v => config.InvoiceStorage.ContainerName = v);
+        OverrideInt(getEnv, "InvoiceStorage__UploadTimeoutSeconds", "InvoiceStorage.UploadTimeoutSeconds", v => config.InvoiceStorage.UploadTimeoutSeconds = v, errors);
+        OverrideInt(getEnv, "InvoiceStorage__DownloadTimeoutSeconds", "InvoiceStorage.DownloadTimeoutSeconds", v => config.InvoiceStorage.DownloadTimeoutSeconds = v, errors);
 
         OverrideInt(getEnv, "Grpc__Port", "Grpc.Port", v => config.Grpc.Port = v, errors);
         OverrideBool(getEnv, "Grpc__EnableReflection", "Grpc.EnableReflection", v => config.Grpc.EnableReflection = v, errors);
@@ -267,6 +276,11 @@ public static class YamlConfigLoader
             errors.Add("Kafka.Topic must be non-empty.");
         }
 
+        if (string.IsNullOrWhiteSpace(config.Kafka.OrderUpdatedTopic))
+        {
+            errors.Add("Kafka.OrderUpdatedTopic must be non-empty.");
+        }
+
         if (string.IsNullOrWhiteSpace(config.Kafka.ConsumerGroupId))
         {
             errors.Add("Kafka.ConsumerGroupId must be non-empty.");
@@ -324,6 +338,39 @@ public static class YamlConfigLoader
         if (config.Database.DbContextPoolSize <= 0)
         {
             errors.Add("Database.DbContextPoolSize must be greater than 0.");
+        }
+
+        if (config.InvoiceStorage.Enabled)
+        {
+            if (string.IsNullOrWhiteSpace(config.InvoiceStorage.ContainerName))
+            {
+                errors.Add("InvoiceStorage.ContainerName must be non-empty when InvoiceStorage.Enabled is true.");
+            }
+
+            if (config.InvoiceStorage.UploadTimeoutSeconds <= 0)
+            {
+                errors.Add("InvoiceStorage.UploadTimeoutSeconds must be greater than 0.");
+            }
+
+            if (config.InvoiceStorage.DownloadTimeoutSeconds <= 0)
+            {
+                errors.Add("InvoiceStorage.DownloadTimeoutSeconds must be greater than 0.");
+            }
+
+            var hasServiceUri = !string.IsNullOrWhiteSpace(config.InvoiceStorage.ServiceUri);
+            var hasConnectionString = !string.IsNullOrWhiteSpace(config.InvoiceStorage.ConnectionString);
+
+            if (!hasServiceUri && !hasConnectionString)
+            {
+                errors.Add("InvoiceStorage requires either ServiceUri or ConnectionString when InvoiceStorage.Enabled is true.");
+            }
+
+            if (hasServiceUri &&
+                (!Uri.TryCreate(config.InvoiceStorage.ServiceUri, UriKind.Absolute, out var serviceUri) ||
+                 (serviceUri.Scheme != Uri.UriSchemeHttps && serviceUri.Scheme != Uri.UriSchemeHttp)))
+            {
+                errors.Add("InvoiceStorage.ServiceUri must be a valid absolute HTTP or HTTPS URI.");
+            }
         }
     }
 }

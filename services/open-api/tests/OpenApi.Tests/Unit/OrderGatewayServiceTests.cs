@@ -1,3 +1,4 @@
+using Google.Protobuf;
 using Grpc.Core;
 using Microsoft.Extensions.Logging.Abstractions;
 using MiniK8s.Contracts.Order.V1;
@@ -190,5 +191,133 @@ public sealed class OrderGatewayServiceTests
         _grpcAdapterMock.Verify(
             x => x.ListOrdersAsync(It.IsAny<ListOrdersRequest>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Test]
+    public async Task UpdateOrderAsync_ValidRequest_DelegatesToGrpcAndReturnsDto()
+    {
+        var orderCode = "550e8400-e29b-41d4-a716-446655440000";
+        var nowMs = new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        _grpcAdapterMock
+            .Setup(x => x.UpdateOrderAsync(
+                It.Is<UpdateOrderRequest>(r =>
+                    r.OrderCode == orderCode &&
+                    r.Sku == "SKU-NEW" &&
+                    r.Quantity == 3u &&
+                    r.UnitPrice == "15.25" &&
+                    r.Status == OrderStatus.Confirmed),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateOrderResponse
+            {
+                Order = new OrderItem
+                {
+                    OrderCode = orderCode,
+                    CustomerId = "cust-1",
+                    Sku = "SKU-NEW",
+                    Quantity = 3,
+                    UnitPrice = "15.25",
+                    TotalAmount = "45.75",
+                    Status = OrderStatus.Confirmed,
+                    CreatedAtUnixMs = nowMs,
+                    UpdatedAtUnixMs = nowMs
+                }
+            });
+
+        var result = await _sut.UpdateOrderAsync(
+            orderCode.ToUpperInvariant(),
+            new UpdateOrderHttpRequest("SKU-NEW", 3, 15.25m, null, "CONFIRMED"),
+            CancellationToken.None);
+
+        Assert.That(result.OrderCode, Is.EqualTo(orderCode));
+        Assert.That(result.TotalAmount, Is.EqualTo(45.75m));
+        Assert.That(result.Invoice, Is.Null);
+        _grpcAdapterMock.VerifyAll();
+    }
+
+    [Test]
+    public void UpdateOrderAsync_InvalidUuidOrBody_ThrowsValidationWithoutGrpcCall()
+    {
+        Assert.ThrowsAsync<RequestValidationException>(() =>
+            _sut.UpdateOrderAsync(
+                "not-a-uuid",
+                new UpdateOrderHttpRequest("SKU-1", 1, 10m, null, "PENDING"),
+                CancellationToken.None));
+
+        _grpcAdapterMock.Verify(
+            x => x.UpdateOrderAsync(It.IsAny<UpdateOrderRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Test]
+    public void UpdateOrderAsync_NullOrderPayload_ThrowsRpcNotFound()
+    {
+        _grpcAdapterMock
+            .Setup(x => x.UpdateOrderAsync(It.IsAny<UpdateOrderRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UpdateOrderResponse { Order = null });
+
+        var ex = Assert.ThrowsAsync<RpcException>(() =>
+            _sut.UpdateOrderAsync(
+                "550e8400-e29b-41d4-a716-446655440000",
+                new UpdateOrderHttpRequest("SKU-1", 1, 10m, null, "PENDING"),
+                CancellationToken.None));
+
+        Assert.That(ex!.StatusCode, Is.EqualTo(StatusCode.NotFound));
+        _grpcAdapterMock.VerifyAll();
+    }
+
+    [Test]
+    public async Task GetOrderInvoiceAsync_Found_ReturnsDownloadPayload()
+    {
+        var orderCode = "550e8400-e29b-41d4-a716-446655440000";
+        var pdfBytes = "%PDF-1.4\ntest"u8.ToArray();
+        _grpcAdapterMock
+            .Setup(x => x.GetOrderInvoiceAsync(
+                It.Is<GetOrderInvoiceRequest>(r => r.OrderCode == orderCode),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetOrderInvoiceResponse
+            {
+                Content = ByteString.CopyFrom(pdfBytes),
+                ContentType = "application/pdf",
+                FileName = $"invoice-{orderCode}-v1.pdf",
+                Invoice = new InvoiceInfo
+                {
+                    BlobName = $"orders/2026/12/{orderCode}/invoice-v1.pdf",
+                    Version = 1,
+                    GeneratedAtUnixMs = 1_765_000_000_000
+                }
+            });
+
+        var result = await _sut.GetOrderInvoiceAsync(orderCode, CancellationToken.None);
+
+        Assert.That(result.Content, Is.EqualTo(pdfBytes));
+        Assert.That(result.ContentType, Is.EqualTo("application/pdf"));
+        Assert.That(result.FileName, Is.EqualTo($"invoice-{orderCode}-v1.pdf"));
+        Assert.That(result.Invoice, Is.Not.Null);
+        _grpcAdapterMock.VerifyAll();
+    }
+
+    [Test]
+    public void GetOrderInvoiceAsync_InvalidUuid_ThrowsValidationWithoutGrpcCall()
+    {
+        Assert.ThrowsAsync<RequestValidationException>(() =>
+            _sut.GetOrderInvoiceAsync("invalid-uuid", CancellationToken.None));
+
+        _grpcAdapterMock.Verify(
+            x => x.GetOrderInvoiceAsync(It.IsAny<GetOrderInvoiceRequest>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Test]
+    public void GetOrderInvoiceAsync_EmptyContent_ThrowsRpcNotFound()
+    {
+        _grpcAdapterMock
+            .Setup(x => x.GetOrderInvoiceAsync(It.IsAny<GetOrderInvoiceRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetOrderInvoiceResponse { Content = ByteString.Empty });
+
+        var ex = Assert.ThrowsAsync<RpcException>(() =>
+            _sut.GetOrderInvoiceAsync("550e8400-e29b-41d4-a716-446655440000", CancellationToken.None));
+
+        Assert.That(ex!.StatusCode, Is.EqualTo(StatusCode.NotFound));
+        _grpcAdapterMock.VerifyAll();
     }
 }

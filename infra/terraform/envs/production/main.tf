@@ -64,3 +64,17 @@ module "oidc" {
   azdo_oidc_subject   = var.azdo_oidc_subject
   tags                = local.tags
 }
+
+module "storage" {
+  source = "../../modules/storage"
+
+  name                           = var.storage_account_name
+  resource_group_name            = azurerm_resource_group.this.name
+  location                       = var.location
+  container_name                 = var.storage_container_name
+  soft_delete_retention_days     = var.storage_soft_delete_retention_days
+  shared_access_key_enabled      = var.storage_shared_access_key_enabled
+  aks_kubelet_identity_object_id = module.aks.kubelet_identity_object_id
+  enable_delete_lock             = var.enable_delete_lock
+  tags                           = local.tags
+}

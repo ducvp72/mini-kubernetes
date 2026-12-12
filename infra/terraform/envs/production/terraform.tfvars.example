@@ -12,8 +12,11 @@ aks_vm_size         = "Standard_D2s_v5"
 enable_monitoring   = false
 enable_delete_lock  = true
 
-acr_name           = "acrminik8sprod"
-sql_server_name    = "sql-mini-k8s-prod"
+acr_name                           = "acrminik8sprod"
+storage_account_name               = "stminik8sprod"
+storage_container_name             = "invoices"
+storage_soft_delete_retention_days = 7
+sql_server_name                    = "sql-mini-k8s-prod"
 sql_database_name  = "mini_k8s_prod"
 sql_admin_login    = "sqladmin"
 sql_admin_password = "<SET_VIA_TF_VAR_OR_LOCAL_TFVARS>"

@@ -62,3 +62,13 @@ output "oidc_config" {
   description = "Full non-sensitive production CI/CD OIDC configuration."
   value       = module.oidc.oidc_config
 }
+
+output "storage_primary_blob_endpoint" {
+  description = "Production Azure Blob Storage primary endpoint URL."
+  value       = module.storage.primary_blob_endpoint
+}
+
+output "storage_config" {
+  description = "Full non-sensitive production Azure Storage configuration."
+  value       = module.storage.storage_config
+}

@@ -15,6 +15,7 @@ database:
 kafka:
   bootstrapServers: "redpanda.mini-k8s-prod.svc.cluster.local:9092"
   topic: "order.created"
+  orderUpdatedTopic: "order.updated"
   consumerGroupId: "order-service-prod-workers"
   lingerMs: 5
   batchSizeBytes: 65536
@@ -28,6 +29,14 @@ outbox:
 webhookClient:
   address: "http://webhook-service.mini-k8s-prod.svc.cluster.local:5002"
   timeoutSeconds: 10
+
+invoiceStorage:
+  enabled: true
+  serviceUri: "https://stminik8sprod.blob.core.windows.net"
+  connectionString: ""
+  containerName: "invoices"
+  uploadTimeoutSeconds: 10
+  downloadTimeoutSeconds: 10
 
 grpc:
   port: 5001

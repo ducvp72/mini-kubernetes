@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using OrderService.Domain.Common;
 using OrderService.Domain.Entities;
 using OrderService.Domain.Enums;
 using OrderService.Domain.Pagination;
@@ -29,6 +30,12 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
         return GetByOrderCodeCompiled(DbContext, orderCode, ct);
     }
 
+    public Task<Order?> GetByOrderCodeForUpdateAsync(string orderCode, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(orderCode);
+        return DbContext.Orders.FirstOrDefaultAsync(o => o.OrderCode == orderCode, ct);
+    }
+
     public Task<Order?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(idempotencyKey);
@@ -56,7 +63,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
             {
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      ORDER BY created_at DESC, id DESC
                      """);
@@ -66,7 +73,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
                 var cursorId = checked((long)cursor.Id);
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      WHERE created_at < {cursor.CreatedAtUtc}
                         OR (created_at = {cursor.CreatedAtUtc} AND id < {cursorId})
@@ -78,7 +85,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
                 var cursorId = checked((long)cursor.Id);
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      WHERE created_at > {cursor.CreatedAtUtc}
                         OR (created_at = {cursor.CreatedAtUtc} AND id > {cursorId})
@@ -92,7 +99,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
             {
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      WHERE customer_id = {customerId}
                      ORDER BY created_at DESC, id DESC
@@ -103,7 +110,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
                 var cursorId = checked((long)cursor.Id);
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      WHERE customer_id = {customerId}
                        AND (created_at < {cursor.CreatedAtUtc}
@@ -116,7 +123,7 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
                 var cursorId = checked((long)cursor.Id);
                 query = DbContext.OrderSummaries.FromSqlInterpolated(
                     $"""
-                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, created_at
+                     SELECT TOP ({fetchLimit}) id, order_code, customer_id, sku, quantity, unit_price, total_amount, status, callback_url, created_at, updated_at, invoice_blob_name, invoice_version, invoice_generated_at
                      FROM dbo.vw_order_summary
                      WHERE customer_id = {customerId}
                        AND (created_at > {cursor.CreatedAtUtc}
@@ -144,6 +151,39 @@ public sealed class OrderRepository : GenericRepository<Order, ulong>, IOrderRep
              WHERE id = {id}
                AND status = {(byte)OrderStatus.Pending}
                AND row_version = {expectedRv}
+             """,
+            ct);
+
+        return affected == 1;
+    }
+
+    // Pattern: Optimistic Concurrency — monotonic invoice version guard prevents duplicate version overwrites on redelivery.
+    public async Task<bool> TryAttachInvoiceAsync(
+        ulong orderId,
+        string blobName,
+        int version,
+        DateTime generatedAtUtc,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(blobName);
+        if (version <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(version), "version must be positive.");
+        }
+
+        var id = checked((long)orderId);
+        var normalizedTime = TimestampPrecision.ToUtcMicroseconds(generatedAtUtc);
+
+        var affected = await DbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+             UPDATE dbo.orders
+             SET invoice_blob_name = {blobName},
+                 invoice_version = {version},
+                 invoice_generated_at = {normalizedTime},
+                 row_version = row_version + 1,
+                 updated_at = {normalizedTime}
+             WHERE id = {id}
+               AND invoice_version < {version}
              """,
             ct);
 

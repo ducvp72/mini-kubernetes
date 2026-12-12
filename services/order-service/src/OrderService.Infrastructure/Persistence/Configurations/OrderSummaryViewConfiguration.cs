@@ -19,6 +19,11 @@ public sealed class OrderSummaryViewConfiguration : IEntityTypeConfiguration<Ord
         builder.Property(x => x.UnitPrice).HasColumnName("unit_price").HasColumnType("decimal(18,2)");
         builder.Property(x => x.TotalAmount).HasColumnName("total_amount").HasColumnType("decimal(18,2)");
         builder.Property(x => x.Status).HasColumnName("status").HasConversion<byte>();
+        builder.Property(x => x.CallbackUrl).HasColumnName("callback_url");
         builder.Property(x => x.CreatedAt).HasColumnName("created_at");
+        builder.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+        builder.Property(x => x.InvoiceBlobName).HasColumnName("invoice_blob_name");
+        builder.Property(x => x.InvoiceVersion).HasColumnName("invoice_version");
+        builder.Property(x => x.InvoiceGeneratedAt).HasColumnName("invoice_generated_at");
     }
 }

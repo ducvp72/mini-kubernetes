@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using OrderService.Application.Abstractions;
 using OrderService.Application.Dtos;
+using OrderService.Application.Events;
 using OrderService.Application.Pagination;
 using OrderService.Application.Services;
 using OrderService.Domain.Entities;
@@ -20,6 +22,7 @@ public sealed class OrderApplicationServiceTests
     private Mock<IOutboxRepository> _outboxRepoMock = null!;
     private Mock<IUnitOfWork> _unitOfWorkMock = null!;
     private Mock<ITransactionScope> _txMock = null!;
+    private Mock<IInvoiceStorageService> _invoiceStorageMock = null!;
     private CursorTokenCodec _cursorCodec = null!;
     private FixedTimeProvider _timeProvider = null!;
     private OrderApplicationService _sut = null!;
@@ -33,6 +36,7 @@ public sealed class OrderApplicationServiceTests
         _outboxRepoMock = new Mock<IOutboxRepository>();
         _unitOfWorkMock = new Mock<IUnitOfWork>();
         _txMock = new Mock<ITransactionScope>();
+        _invoiceStorageMock = new Mock<IInvoiceStorageService>();
         _cursorCodec = new CursorTokenCodec();
         _timeProvider = new FixedTimeProvider(FixedUtc);
 
@@ -45,6 +49,7 @@ public sealed class OrderApplicationServiceTests
             _outboxRepoMock.Object,
             _unitOfWorkMock.Object,
             _cursorCodec,
+            _invoiceStorageMock.Object,
             _timeProvider,
             NullLogger<OrderApplicationService>.Instance);
     }
@@ -244,6 +249,8 @@ public sealed class OrderApplicationServiceTests
     public async Task GetOrderAsync_Found_ReturnsMappedOrderDetails()
     {
         var order = Order.Create("idem-get", "cust-1", "SKU-1", 4, 12.50m, "https://cb.test/hook", 0, FixedUtc);
+        order.AttachInvoice($"orders/2026/11/{order.OrderCode}/invoice-v1.pdf", 1, FixedUtc.AddSeconds(2));
+        _invoiceStorageMock.Setup(x => x.IsEnabled).Returns(true);
         _orderRepoMock
             .Setup(x => x.GetByOrderCodeAsync(order.OrderCode, It.IsAny<CancellationToken>()))
             .ReturnsAsync(order);
@@ -255,6 +262,145 @@ public sealed class OrderApplicationServiceTests
             Assert.That(dto.OrderCode, Is.EqualTo(order.OrderCode));
             Assert.That(dto.TotalAmount, Is.EqualTo(50.00m));
             Assert.That(dto.CallbackUrl, Is.EqualTo("https://cb.test/hook"));
+            Assert.That(dto.Invoice, Is.Not.Null);
+            Assert.That(dto.Invoice!.Version, Is.EqualTo(1));
+            Assert.That(dto.Invoice.DownloadPath, Is.EqualTo($"/api/v1/orders/{order.OrderCode}/invoice"));
+        });
+
+        _invoiceStorageMock.Setup(x => x.IsEnabled).Returns(false);
+        var disabledDto = await _sut.GetOrderAsync(order.OrderCode);
+        Assert.That(disabledDto.Invoice, Is.Null);
+    }
+
+    [Test]
+    public async Task UpdateOrderAsync_HappyPath_UpdatesOrderAndWritesOrderUpdatedOutboxMessage()
+    {
+        var order = Order.Create("idem-upd", "cust-1", "SKU-OLD", 1, 10.00m, null, 0, FixedUtc);
+        SetEntityId(order, 77UL);
+        order.MarkConfirmed(FixedUtc.AddSeconds(1));
+        order.AttachInvoice($"orders/2026/11/{order.OrderCode}/invoice-v1.pdf", 1, FixedUtc.AddSeconds(2));
+        order.ClearDomainEvents();
+
+        OutboxMessage? addedOutbox = null;
+        _invoiceStorageMock.Setup(x => x.IsEnabled).Returns(true);
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeForUpdateAsync(order.OrderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(order);
+        _outboxRepoMock
+            .Setup(x => x.AddAsync(It.IsAny<OutboxMessage>(), It.IsAny<CancellationToken>()))
+            .Callback<OutboxMessage, CancellationToken>((m, _) => addedOutbox = m)
+            .Returns(Task.CompletedTask);
+        _unitOfWorkMock
+            .Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(2);
+
+        var updated = await _sut.UpdateOrderAsync(new UpdateOrderCommand(
+            order.OrderCode,
+            "SKU-NEW",
+            3,
+            15.00m,
+            "https://cb.example/updated",
+            OrderStatus.Confirmed));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(updated.Sku, Is.EqualTo("SKU-NEW"));
+            Assert.That(updated.Quantity, Is.EqualTo(3u));
+            Assert.That(updated.UnitPrice, Is.EqualTo(15.00m));
+            Assert.That(updated.TotalAmount, Is.EqualTo(45.00m));
+            Assert.That(updated.CallbackUrl, Is.EqualTo("https://cb.example/updated"));
+            Assert.That(updated.Invoice, Is.Not.Null);
+            Assert.That(addedOutbox, Is.Not.Null);
+            Assert.That(addedOutbox!.EventType, Is.EqualTo(OrderEventConstants.OrderUpdatedEventType));
+            Assert.That(addedOutbox.PartitionKey, Is.EqualTo(order.OrderCode));
+            Assert.That(order.DomainEvents, Is.Empty);
+        });
+
+        _orderRepoMock.Verify(x => x.Update(order), Times.Once);
+        _txMock.Verify(x => x.CommitAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public void UpdateOrderAsync_ValidationErrorNotFoundAndConcurrencyConflict_BehaveCorrectly()
+    {
+        Assert.ThrowsAsync<ArgumentNullException>(() => _sut.UpdateOrderAsync(null!));
+        Assert.ThrowsAsync<DomainValidationException>(() =>
+            _sut.UpdateOrderAsync(new UpdateOrderCommand("bad", "SKU-1", 1, 10m, null, OrderStatus.Confirmed)));
+
+        var validCode = Guid.NewGuid().ToString("D");
+        Assert.ThrowsAsync<DomainValidationException>(() =>
+            _sut.UpdateOrderAsync(new UpdateOrderCommand(validCode, "", 1, 10m, null, OrderStatus.Confirmed)));
+
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeForUpdateAsync(validCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Order?)null);
+
+        Assert.ThrowsAsync<OrderNotFoundException>(() =>
+            _sut.UpdateOrderAsync(new UpdateOrderCommand(validCode, "SKU-1", 1, 10m, null, OrderStatus.Confirmed)));
+        _txMock.Verify(x => x.RollbackAsync(It.IsAny<CancellationToken>()), Times.Once);
+
+        var order = Order.Create("idem-conc", "cust-1", "SKU-1", 1, 10m, null, 0, FixedUtc);
+        SetEntityId(order, 88UL);
+        var concEx = new InvalidOperationException("concurrency conflict");
+
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeForUpdateAsync(order.OrderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(order);
+        _unitOfWorkMock
+            .Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(concEx);
+        _unitOfWorkMock
+            .Setup(x => x.IsConcurrencyConflictException(concEx))
+            .Returns(true);
+
+        Assert.ThrowsAsync<ConcurrencyConflictException>(() =>
+            _sut.UpdateOrderAsync(new UpdateOrderCommand(order.OrderCode, "SKU-2", 2, 20m, null, OrderStatus.Confirmed)));
+        _unitOfWorkMock.Verify(x => x.ClearChangeTracker(), Times.AtLeastOnce);
+    }
+
+    [Test]
+    public async Task GetOrderInvoiceAsync_SuccessDisabledMissingOrderAndMissingBlob_BehaveCorrectly()
+    {
+        var order = Order.Create("idem-get-inv", "cust-1", "SKU-1", 1, 10m, null, 0, FixedUtc);
+        var blobName = $"orders/2026/11/{order.OrderCode}/invoice-v2.pdf";
+        order.AttachInvoice(blobName, 2, FixedUtc.AddSeconds(5));
+        var pdfBytes = "%PDF-1.4\n%%EOF\n"u8.ToArray();
+
+        _invoiceStorageMock.Setup(x => x.IsEnabled).Returns(false);
+        Assert.ThrowsAsync<InvoiceUnavailableException>(() => _sut.GetOrderInvoiceAsync(order.OrderCode));
+
+        _invoiceStorageMock.Setup(x => x.IsEnabled).Returns(true);
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeAsync(order.OrderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Order?)null);
+        Assert.ThrowsAsync<OrderNotFoundException>(() => _sut.GetOrderInvoiceAsync(order.OrderCode));
+
+        var noInvoiceOrder = Order.Create("idem-no-inv", "cust-1", "SKU-1", 1, 10m, null, 0, FixedUtc);
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeAsync(noInvoiceOrder.OrderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(noInvoiceOrder);
+        Assert.ThrowsAsync<InvoiceUnavailableException>(() => _sut.GetOrderInvoiceAsync(noInvoiceOrder.OrderCode));
+
+        _orderRepoMock
+            .Setup(x => x.GetByOrderCodeAsync(order.OrderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(order);
+        _invoiceStorageMock
+            .Setup(x => x.DownloadInvoiceAsync(blobName, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((byte[]?)null);
+        Assert.ThrowsAsync<InvoiceUnavailableException>(() => _sut.GetOrderInvoiceAsync(order.OrderCode));
+
+        _invoiceStorageMock
+            .Setup(x => x.DownloadInvoiceAsync(blobName, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(pdfBytes);
+
+        var result = await _sut.GetOrderInvoiceAsync(order.OrderCode);
+        Assert.Multiple(() =>
+        {
+            Assert.That(result.Content, Is.EqualTo(pdfBytes));
+            Assert.That(result.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(result.FileName, Is.EqualTo($"invoice-{order.OrderCode}-v2.pdf"));
+            Assert.That(result.Invoice.BlobName, Is.EqualTo(blobName));
+            Assert.That(result.Invoice.Version, Is.EqualTo(2));
         });
     }
 
@@ -358,7 +504,12 @@ public sealed class OrderApplicationServiceTests
         UnitPrice = 10.00m,
         TotalAmount = 10.00m,
         Status = OrderStatus.Pending,
-        CreatedAt = createdAt
+        CallbackUrl = null,
+        CreatedAt = createdAt,
+        UpdatedAt = createdAt,
+        InvoiceBlobName = null,
+        InvoiceVersion = 0,
+        InvoiceGeneratedAt = null
     };
 
     private static void SetEntityId(Order order, ulong id)

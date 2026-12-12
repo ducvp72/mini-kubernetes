@@ -133,6 +133,79 @@ public sealed class OrderTests
     }
 
     [Test]
+    public void UpdateDetails_WithValidInputs_UpdatesFieldsRecalculatesTotalAndRaisesEvent()
+    {
+        var order = Order.Create("idem-upd", "cust-1", "SKU-OLD", 2, 10.00m, null, 0, FixedUtc);
+        order.ClearDomainEvents();
+
+        var updateTime = FixedUtc.AddMinutes(5).AddTicks(29);
+        order.UpdateDetails("  SKU-NEW  ", 4, 25.50m, " https://cb.example/v2 ", OrderStatus.Confirmed, updateTime);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(order.Sku, Is.EqualTo("SKU-NEW"));
+            Assert.That(order.Quantity, Is.EqualTo(4u));
+            Assert.That(order.UnitPrice, Is.EqualTo(25.50m));
+            Assert.That(order.TotalAmount, Is.EqualTo(102.00m));
+            Assert.That(order.CallbackUrl, Is.EqualTo("https://cb.example/v2"));
+            Assert.That(order.Status, Is.EqualTo(OrderStatus.Confirmed));
+            Assert.That(order.RowVersion, Is.EqualTo(2UL));
+            Assert.That(order.UpdatedAt, Is.EqualTo(TimestampPrecision.ToUtcMicroseconds(updateTime)));
+            Assert.That(order.DomainEvents, Has.Count.EqualTo(1));
+        });
+
+        var evt = order.DomainEvents.Single() as OrderUpdatedDomainEvent;
+        Assert.That(evt, Is.Not.Null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(evt!.OrderCode, Is.EqualTo(order.OrderCode));
+            Assert.That(evt.Sku, Is.EqualTo("SKU-NEW"));
+            Assert.That(evt.Quantity, Is.EqualTo(4u));
+            Assert.That(evt.UnitPrice, Is.EqualTo(25.50m));
+            Assert.That(evt.Status, Is.EqualTo(OrderStatus.Confirmed));
+            Assert.That(evt.RowVersion, Is.EqualTo(2UL));
+        });
+    }
+
+    [Test]
+    public void UpdateDetails_WithInvalidInputs_ThrowsDomainValidationException()
+    {
+        var order = Order.Create("idem-upd-err", "cust-1", "SKU-1", 1, 10m, null, 0, FixedUtc);
+
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("", 1, 10m, null, OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails(new string('s', 65), 1, 10m, null, OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 0, 10m, null, OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 1, -1m, null, OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 1, 1.234m, null, OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 1, 10m, "ftp://bad", OrderStatus.Confirmed, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 1, 10m, null, OrderStatus.Unspecified, FixedUtc));
+        Assert.Throws<DomainValidationException>(() => order.UpdateDetails("SKU-1", 1, 10m, null, (OrderStatus)99, FixedUtc));
+    }
+
+    [Test]
+    public void AttachInvoice_WithValidAndInvalidInputs_EnforcesInvariants()
+    {
+        var order = Order.Create("idem-inv", "cust-1", "SKU-1", 1, 10m, null, 0, FixedUtc);
+        var generatedAt = FixedUtc.AddSeconds(10).AddTicks(33);
+
+        order.AttachInvoice($"  orders/2026/11/{order.OrderCode}/invoice-v1.pdf  ", 1, generatedAt);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(order.InvoiceBlobName, Is.EqualTo($"orders/2026/11/{order.OrderCode}/invoice-v1.pdf"));
+            Assert.That(order.InvoiceVersion, Is.EqualTo(1));
+            Assert.That(order.InvoiceGeneratedAt, Is.EqualTo(TimestampPrecision.ToUtcMicroseconds(generatedAt)));
+            Assert.That(order.RowVersion, Is.EqualTo(2UL));
+            Assert.That(order.UpdatedAt, Is.EqualTo(TimestampPrecision.ToUtcMicroseconds(generatedAt)));
+        });
+
+        Assert.Throws<DomainValidationException>(() => order.AttachInvoice("", 1, generatedAt));
+        Assert.Throws<DomainValidationException>(() => order.AttachInvoice(new string('b', 513), 1, generatedAt));
+        Assert.Throws<DomainValidationException>(() => order.AttachInvoice("orders/a.pdf", 0, generatedAt));
+        Assert.Throws<DomainValidationException>(() => order.AttachInvoice("orders/a.pdf", -1, generatedAt));
+    }
+
+    [Test]
     public void OutboxMessage_LifecycleAndValidation_WorkDeterministically()
     {
         var msg = OutboxMessage.Create(10, "order.created", "code-123", "{\"ok\":true}", FixedUtc);

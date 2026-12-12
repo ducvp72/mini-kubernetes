@@ -32,6 +32,9 @@ public sealed class KafkaOptions
     public string Topic { get; init; } = "order.created";
 
     [Required]
+    public string OrderUpdatedTopic { get; init; } = "order.updated";
+
+    [Required]
     public string ConsumerGroupId { get; init; } = "order-service-workers";
 
     [Range(0, 1000)]
@@ -67,4 +70,24 @@ public sealed class WebhookClientOptions
 
     [Range(1, 60)]
     public int TimeoutSeconds { get; init; } = 10;
+}
+
+public sealed class InvoiceStorageOptions
+{
+    public const string SectionName = "InvoiceStorage";
+
+    public bool Enabled { get; init; }
+
+    public string? ServiceUri { get; init; }
+
+    public string? ConnectionString { get; init; }
+
+    [Required]
+    public string ContainerName { get; init; } = "invoices";
+
+    [Range(1, 120)]
+    public int UploadTimeoutSeconds { get; init; } = 10;
+
+    [Range(1, 120)]
+    public int DownloadTimeoutSeconds { get; init; } = 10;
 }

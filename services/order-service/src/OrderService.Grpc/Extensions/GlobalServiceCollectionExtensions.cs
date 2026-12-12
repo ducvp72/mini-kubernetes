@@ -35,6 +35,11 @@ public static class GlobalServiceCollectionExtensions
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
+        services.AddOptions<InvoiceStorageOptions>()
+            .Bind(configuration.GetSection(InvoiceStorageOptions.SectionName))
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+
         return services;
     }
 }

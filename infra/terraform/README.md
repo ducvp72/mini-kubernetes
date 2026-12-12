@@ -10,7 +10,8 @@ infra/terraform/
 │   ├── acr/        # Azure Container Registry (Basic SKU, admin disabled)
 │   ├── aks/        # AKS cluster (Azure CNI Overlay, AcrPull role, optional Log Analytics)
 │   ├── azuresql/   # Azure SQL Server + Serverless GP_S_Gen5_2 DB + explicit IP firewall allow-list
-│   └── oidc/       # User-Assigned Managed Identity + AcrPush + GitHub & Azure DevOps OIDC
+│   ├── oidc/       # User-Assigned Managed Identity + AcrPush + GitHub & Azure DevOps OIDC
+│   └── storage/    # Azure Storage Account (Standard_LRS, StorageV2) + private 'invoices' container + Blob RBAC
 └── envs/
     ├── staging/    # rg-mini-k8s-staging (isolated state & resources)
     └── production/ # rg-mini-k8s-prod    (isolated state & resources)
@@ -25,7 +26,7 @@ infra/terraform/
 
 ## Delete Protection (`CanNotDelete` Locks)
 
-- `modules/azuresql` (locked at the **SQL database** scope), `modules/acr`, and `modules/aks` support an optional `azurerm_management_lock` (`lock_level = "CanNotDelete"`) controlled by `var.enable_delete_lock` (`false` in `staging`, `true` in `production`).
+- `modules/azuresql` (locked at the **SQL database** scope), `modules/acr`, `modules/aks`, and `modules/storage` support an optional `azurerm_management_lock` (`lock_level = "CanNotDelete"`) controlled by `var.enable_delete_lock` (`false` in `staging`, `true` in `production`).
 - Locking the SQL database blocks accidental deletion of the database, its parent SQL Server, and its Resource Group from both Terraform and Azure Portal/`az` CLI, while still allowing `azurerm_mssql_firewall_rule` updates on the server.
 - `modules/oidc` is intentionally left unlocked so federated identity credentials can be rotated cleanly.
 - To intentionally destroy a locked environment, set `enable_delete_lock = false` and run `terraform apply` first so Terraform removes the Azure locks before running `terraform destroy`.
@@ -53,6 +54,7 @@ terraform import module.aks.azurerm_kubernetes_cluster.this "/subscriptions/${SU
 terraform import module.azuresql.azurerm_mssql_server.this "/subscriptions/${SUB_ID}/resourceGroups/rg-mini-k8s-staging/providers/Microsoft.Sql/servers/sql-mini-k8s-staging"
 terraform import module.azuresql.azurerm_mssql_database.this "/subscriptions/${SUB_ID}/resourceGroups/rg-mini-k8s-staging/providers/Microsoft.Sql/servers/sql-mini-k8s-staging/databases/mini_k8s_staging"
 terraform import module.oidc.azurerm_user_assigned_identity.this "/subscriptions/${SUB_ID}/resourceGroups/rg-mini-k8s-staging/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mini-k8s-staging"
+terraform import module.storage.azurerm_storage_account.this "/subscriptions/${SUB_ID}/resourceGroups/rg-mini-k8s-staging/providers/Microsoft.Storage/storageAccounts/stminik8sstaging"
 
 terraform plan
 ```
@@ -61,6 +63,12 @@ terraform plan
 
 - **GitHub Actions:** Configured via `github_oidc_subject` (`repo:ducvp72/mini-kubernetes:environment:<env>`).
 - **Azure DevOps Pipelines:** Set `azdo_oidc_issuer` and `azdo_oidc_subject` in `terraform.tfvars` to attach a second federated credential on the same Managed Identity (`AcrPush`).
+
+## Invoice Blob Storage (`modules/storage`)
+
+- **Private-by-Default Storage:** Provisions a `StorageV2` (`Standard_LRS`) Storage Account with `TLS1_2`, `allow_nested_items_to_be_public = false`, blob versioning enabled, `7`-day soft-delete retention, and a `private` `invoices` container.
+- **Keyless Pod Access:** Grants `Storage Blob Data Contributor` on the Storage Account scope to the AKS kubelet managed identity (`module.aks.kubelet_identity_object_id`) so `order-service` authenticates via `DefaultAzureCredential` without embedding storage keys or connection strings.
+- **Non-Sensitive Outputs:** Exports `storage_primary_blob_endpoint` and `storage_config` without exposing storage account keys or SAS tokens.
 
 ## Remote State & Teardown
 

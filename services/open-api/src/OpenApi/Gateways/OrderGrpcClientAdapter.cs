@@ -53,6 +53,24 @@ public sealed class OrderGrpcClientAdapter : IOrderGrpcClientAdapter
         return await _client.ListOrdersAsync(request, callOptions).ResponseAsync;
     }
 
+    public async Task<UpdateOrderResponse> UpdateOrderAsync(
+        UpdateOrderRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var callOptions = CreateCallOptions(cancellationToken);
+        return await _client.UpdateOrderAsync(request, callOptions).ResponseAsync;
+    }
+
+    public async Task<GetOrderInvoiceResponse> GetOrderInvoiceAsync(
+        GetOrderInvoiceRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var callOptions = CreateCallOptions(cancellationToken);
+        return await _client.GetOrderInvoiceAsync(request, callOptions).ResponseAsync;
+    }
+
     private CallOptions CreateCallOptions(CancellationToken cancellationToken)
     {
         var deadline = _timeProvider.GetUtcNow().UtcDateTime.AddSeconds(_options.TimeoutSeconds);

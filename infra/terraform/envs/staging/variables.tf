@@ -11,7 +11,7 @@ variable "resource_group_name" {
 }
 
 variable "location" {
-  description = "Primary Azure region for staging RG, ACR, Azure SQL, and Managed Identity."
+  description = "Primary Azure region for staging RG, ACR, Azure SQL, Storage Account, and Managed Identity."
   type        = string
   default     = "southeastasia"
 }
@@ -53,7 +53,7 @@ variable "enable_monitoring" {
 }
 
 variable "enable_delete_lock" {
-  description = "Attach Azure CanNotDelete management locks to critical staging resources (SQL DB, ACR, AKS)."
+  description = "Attach Azure CanNotDelete management locks to critical staging resources (SQL DB, ACR, AKS, Storage Account)."
   type        = bool
   default     = false
 }
@@ -119,4 +119,28 @@ variable "azdo_oidc_subject" {
   description = "Optional Azure DevOps Workload Identity Federation subject claim."
   type        = string
   default     = null
+}
+
+variable "storage_account_name" {
+  description = "Globally unique staging Azure Storage Account name (3-24 lowercase alphanumeric characters)."
+  type        = string
+  default     = "stminik8sstaging"
+}
+
+variable "storage_container_name" {
+  description = "Private Blob container name for staging order invoices."
+  type        = string
+  default     = "invoices"
+}
+
+variable "storage_soft_delete_retention_days" {
+  description = "Soft-delete retention days for staging Blob storage."
+  type        = number
+  default     = 7
+}
+
+variable "storage_shared_access_key_enabled" {
+  description = "Whether shared access keys are enabled on the staging Storage Account."
+  type        = bool
+  default     = true
 }

@@ -16,6 +16,7 @@ using OrderService.Domain.Enums;
 using OrderService.Infrastructure.Messaging;
 using OrderService.Infrastructure.Persistence;
 using OrderService.Infrastructure.Persistence.Repositories;
+using OrderService.Infrastructure.Storage;
 using Testcontainers.MsSql;
 using Testcontainers.Redpanda;
 
@@ -86,6 +87,7 @@ public sealed class OutboxRedpandaIntegrationTests
                 new OutboxRepository(db),
                 new EfUnitOfWork(db),
                 new CursorTokenCodec(),
+                new AzureBlobInvoiceStorageService(Microsoft.Extensions.Options.Options.Create(new InvoiceStorageOptions { Enabled = false })),
                 TimeProvider.System,
                 NullLogger<OrderApplicationService>.Instance);
 
@@ -183,6 +185,9 @@ public sealed class OutboxRedpandaIntegrationTests
             var eventProcessor = new OrderEventProcessor(
                 new OrderRepository(consumerDb),
                 webhookMock.Object,
+                new SimpleInvoicePdfGenerator(),
+                new AzureBlobInvoiceStorageService(Microsoft.Extensions.Options.Options.Create(new InvoiceStorageOptions { Enabled = false })),
+                kafkaOptions,
                 TimeProvider.System,
                 NullLogger<OrderEventProcessor>.Instance);
 

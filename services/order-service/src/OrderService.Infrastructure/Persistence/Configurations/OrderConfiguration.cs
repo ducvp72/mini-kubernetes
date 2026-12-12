@@ -12,6 +12,7 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         {
             table.HasCheckConstraint("chk_orders_quantity_positive", "quantity > 0");
             table.HasCheckConstraint("chk_orders_unit_price_non_negative", "unit_price >= 0");
+            table.HasCheckConstraint("CK_orders_invoice_version", "invoice_version >= 0");
         });
 
         builder.HasKey(x => x.Id);
@@ -107,6 +108,25 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .HasDefaultValueSql("SYSUTCDATETIME()")
             .ValueGeneratedNever()
             .IsRequired();
+
+        builder.Property(x => x.InvoiceBlobName)
+            .HasColumnName("invoice_blob_name")
+            .HasColumnType("varchar(512)")
+            .HasMaxLength(Order.MaxInvoiceBlobNameLength)
+            .IsUnicode(false)
+            .IsRequired(false);
+
+        builder.Property(x => x.InvoiceVersion)
+            .HasColumnName("invoice_version")
+            .HasColumnType("int")
+            .HasDefaultValueSql("0")
+            .ValueGeneratedNever()
+            .IsRequired();
+
+        builder.Property(x => x.InvoiceGeneratedAt)
+            .HasColumnName("invoice_generated_at")
+            .HasColumnType("datetime2(6)")
+            .IsRequired(false);
 
         builder.Ignore(x => x.TotalAmount);
         builder.Ignore(x => x.DomainEvents);

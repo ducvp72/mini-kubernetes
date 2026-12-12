@@ -1,3 +1,4 @@
+using MiniK8s.Contracts.Order.V1;
 using MiniK8s.OpenApi.Contracts.Requests;
 using MiniK8s.OpenApi.Exceptions;
 
@@ -11,6 +12,14 @@ public sealed record ValidatedCreateOrderInput(
     decimal UnitPrice,
     string CallbackUrl,
     uint SimulateWorkMs);
+
+public sealed record ValidatedUpdateOrderInput(
+    string OrderCode,
+    string Sku,
+    uint Quantity,
+    decimal UnitPrice,
+    string CallbackUrl,
+    OrderStatus Status);
 
 public sealed record ValidatedListOrdersQuery(
     string CustomerId,
@@ -69,15 +78,7 @@ public static class OrderRequestValidator
             errors["customerId"] = [$"customerId must be at most {MaxCustomerIdLength} characters."];
         }
 
-        var sku = request.Sku?.Trim();
-        if (string.IsNullOrWhiteSpace(sku))
-        {
-            errors["sku"] = ["sku is required."];
-        }
-        else if (sku.Length > MaxSkuLength)
-        {
-            errors["sku"] = [$"sku must be at most {MaxSkuLength} characters."];
-        }
+        var sku = ValidateSku(request.Sku, errors);
 
         if (request.Quantity <= 0)
         {
@@ -94,20 +95,7 @@ public static class OrderRequestValidator
             errors["simulateWorkMs"] = [$"simulateWorkMs must be between 0 and {MaxSimulateWorkMs}."];
         }
 
-        var callbackUrl = string.Empty;
-        if (!string.IsNullOrWhiteSpace(request.CallbackUrl))
-        {
-            callbackUrl = request.CallbackUrl.Trim();
-            if (callbackUrl.Length > MaxCallbackUrlLength)
-            {
-                errors["callbackUrl"] = [$"callbackUrl must be at most {MaxCallbackUrlLength} characters."];
-            }
-            else if (!Uri.TryCreate(callbackUrl, UriKind.Absolute, out var parsedUri)
-                || (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps))
-            {
-                errors["callbackUrl"] = ["callbackUrl must be a valid absolute http:// or https:// URI."];
-            }
-        }
+        var callbackUrl = ValidateCallbackUrl(request.CallbackUrl, errors);
 
         if (errors.Count > 0)
         {
@@ -122,6 +110,53 @@ public static class OrderRequestValidator
             request.UnitPrice,
             callbackUrl,
             (uint)request.SimulateWorkMs);
+    }
+
+    public static ValidatedUpdateOrderInput ValidateUpdateOrder(
+        string? orderCode,
+        UpdateOrderHttpRequest? request)
+    {
+        var validatedOrderCode = ValidateOrderCodeUuid(orderCode);
+
+        if (request is null)
+        {
+            throw new RequestValidationException(
+                "Order update payload is invalid.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["body"] = ["Request body is required."]
+                });
+        }
+
+        var errors = new Dictionary<string, string[]>(StringComparer.Ordinal);
+
+        var sku = ValidateSku(request.Sku, errors);
+
+        if (request.Quantity <= 0)
+        {
+            errors["quantity"] = ["quantity must be greater than 0."];
+        }
+
+        if (request.UnitPrice < 0m)
+        {
+            errors["unitPrice"] = ["unitPrice must be greater than or equal to 0."];
+        }
+
+        var callbackUrl = ValidateCallbackUrl(request.CallbackUrl, errors);
+        var status = ValidateOrderStatus(request.Status, errors);
+
+        if (errors.Count > 0)
+        {
+            throw new RequestValidationException("One or more order update fields failed validation.", errors);
+        }
+
+        return new ValidatedUpdateOrderInput(
+            validatedOrderCode,
+            sku!,
+            (uint)request.Quantity,
+            request.UnitPrice,
+            callbackUrl,
+            status);
     }
 
     public static string ValidateOrderCode(string? orderCode)
@@ -148,6 +183,22 @@ public static class OrderRequestValidator
         }
 
         return trimmed;
+    }
+
+    public static string ValidateOrderCodeUuid(string? orderCode)
+    {
+        var trimmed = ValidateOrderCode(orderCode);
+        if (!Guid.TryParse(trimmed, out var parsed))
+        {
+            throw new RequestValidationException(
+                "Order code is invalid.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["orderCode"] = ["orderCode must be a valid UUID."]
+                });
+        }
+
+        return parsed.ToString("D");
     }
 
     public static ValidatedListOrdersQuery ValidateListOrders(ListOrdersQueryParameters? query)
@@ -195,5 +246,61 @@ public static class OrderRequestValidator
             (uint)query.PageSize,
             nextCursor,
             prevCursor);
+    }
+
+    private static string? ValidateSku(string? rawSku, IDictionary<string, string[]> errors)
+    {
+        var sku = rawSku?.Trim();
+        if (string.IsNullOrWhiteSpace(sku))
+        {
+            errors["sku"] = ["sku is required."];
+            return null;
+        }
+
+        if (sku.Length > MaxSkuLength)
+        {
+            errors["sku"] = [$"sku must be at most {MaxSkuLength} characters."];
+            return null;
+        }
+
+        return sku;
+    }
+
+    private static string ValidateCallbackUrl(string? rawCallbackUrl, IDictionary<string, string[]> errors)
+    {
+        if (string.IsNullOrWhiteSpace(rawCallbackUrl))
+        {
+            return string.Empty;
+        }
+
+        var callbackUrl = rawCallbackUrl.Trim();
+        if (callbackUrl.Length > MaxCallbackUrlLength)
+        {
+            errors["callbackUrl"] = [$"callbackUrl must be at most {MaxCallbackUrlLength} characters."];
+        }
+        else if (!Uri.TryCreate(callbackUrl, UriKind.Absolute, out var parsedUri)
+            || (parsedUri.Scheme != Uri.UriSchemeHttp && parsedUri.Scheme != Uri.UriSchemeHttps))
+        {
+            errors["callbackUrl"] = ["callbackUrl must be a valid absolute http:// or https:// URI."];
+        }
+
+        return callbackUrl;
+    }
+
+    private static OrderStatus ValidateOrderStatus(string? rawStatus, IDictionary<string, string[]> errors)
+    {
+        var normalized = rawStatus?.Trim().ToUpperInvariant();
+        switch (normalized)
+        {
+            case "PENDING":
+                return OrderStatus.Pending;
+            case "CONFIRMED":
+                return OrderStatus.Confirmed;
+            case "FAILED":
+                return OrderStatus.Failed;
+            default:
+                errors["status"] = ["status must be one of: PENDING, CONFIRMED, FAILED."];
+                return OrderStatus.Unspecified;
+        }
     }
 }

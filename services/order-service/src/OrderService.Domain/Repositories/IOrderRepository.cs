@@ -7,6 +7,8 @@ public interface IOrderRepository : IGenericRepository<Order, ulong>
 {
     Task<Order?> GetByOrderCodeAsync(string orderCode, CancellationToken ct = default);
 
+    Task<Order?> GetByOrderCodeForUpdateAsync(string orderCode, CancellationToken ct = default);
+
     Task<Order?> GetByIdempotencyKeyAsync(string idempotencyKey, CancellationToken ct = default);
 
     Task<IReadOnlyList<OrderSummaryView>> ListSummariesByCursorAsync(
@@ -17,4 +19,11 @@ public interface IOrderRepository : IGenericRepository<Order, ulong>
         CancellationToken ct = default);
 
     Task<bool> TryConfirmOrderAsync(ulong orderId, ulong expectedRowVersion, CancellationToken ct = default);
+
+    Task<bool> TryAttachInvoiceAsync(
+        ulong orderId,
+        string blobName,
+        int version,
+        DateTime generatedAtUtc,
+        CancellationToken ct = default);
 }

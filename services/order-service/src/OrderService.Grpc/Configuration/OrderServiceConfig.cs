@@ -18,6 +18,8 @@ public sealed class OrderServiceConfig
 
     public WebhookClientConfig WebhookClient { get; set; } = new();
 
+    public InvoiceStorageConfig InvoiceStorage { get; set; } = new();
+
     public GrpcConfig Grpc { get; set; } = new();
 
     public PortConfig Health { get; set; } = new();
@@ -40,6 +42,7 @@ public sealed class OrderServiceConfig
             ["Database:DbContextPoolSize"] = Database.DbContextPoolSize.ToString(CultureInfo.InvariantCulture),
             ["Kafka:BootstrapServers"] = Kafka.BootstrapServers,
             ["Kafka:Topic"] = Kafka.Topic,
+            ["Kafka:OrderUpdatedTopic"] = Kafka.OrderUpdatedTopic,
             ["Kafka:ConsumerGroupId"] = Kafka.ConsumerGroupId,
             ["Kafka:LingerMs"] = Kafka.LingerMs.ToString(CultureInfo.InvariantCulture),
             ["Kafka:BatchSizeBytes"] = Kafka.BatchSizeBytes.ToString(CultureInfo.InvariantCulture),
@@ -49,6 +52,12 @@ public sealed class OrderServiceConfig
             ["Outbox:MaxRetries"] = Outbox.MaxRetries.ToString(CultureInfo.InvariantCulture),
             ["WebhookClient:Address"] = WebhookClient.Address,
             ["WebhookClient:TimeoutSeconds"] = WebhookClient.TimeoutSeconds.ToString(CultureInfo.InvariantCulture),
+            ["InvoiceStorage:Enabled"] = InvoiceStorage.Enabled.ToString(),
+            ["InvoiceStorage:ServiceUri"] = InvoiceStorage.ServiceUri,
+            ["InvoiceStorage:ConnectionString"] = InvoiceStorage.ConnectionString,
+            ["InvoiceStorage:ContainerName"] = InvoiceStorage.ContainerName,
+            ["InvoiceStorage:UploadTimeoutSeconds"] = InvoiceStorage.UploadTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
+            ["InvoiceStorage:DownloadTimeoutSeconds"] = InvoiceStorage.DownloadTimeoutSeconds.ToString(CultureInfo.InvariantCulture),
             ["Grpc:Port"] = Grpc.Port.ToString(CultureInfo.InvariantCulture),
             ["Grpc:EnableReflection"] = Grpc.EnableReflection.ToString(),
             ["Health:Port"] = Health.Port.ToString(CultureInfo.InvariantCulture),
@@ -81,6 +90,8 @@ public sealed class KafkaConfig
 
     public string? Topic { get; set; }
 
+    public string OrderUpdatedTopic { get; set; } = "order.updated";
+
     public string? ConsumerGroupId { get; set; }
 
     public int LingerMs { get; set; } = 5;
@@ -104,6 +115,21 @@ public sealed class WebhookClientConfig
     public string? Address { get; set; }
 
     public int TimeoutSeconds { get; set; }
+}
+
+public sealed class InvoiceStorageConfig
+{
+    public bool Enabled { get; set; }
+
+    public string? ServiceUri { get; set; }
+
+    public string? ConnectionString { get; set; }
+
+    public string ContainerName { get; set; } = "invoices";
+
+    public int UploadTimeoutSeconds { get; set; } = 10;
+
+    public int DownloadTimeoutSeconds { get; set; } = 10;
 }
 
 public sealed class GrpcConfig

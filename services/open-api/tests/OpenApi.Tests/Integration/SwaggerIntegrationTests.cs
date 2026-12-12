@@ -23,6 +23,7 @@ public sealed class SwaggerIntegrationTests
 
         Assert.That(paths.TryGetProperty("/api/v1/orders", out _), Is.True);
         Assert.That(paths.TryGetProperty("/api/v1/orders/{orderCode}", out _), Is.True);
+        Assert.That(paths.TryGetProperty("/api/v1/orders/{orderCode}/invoice", out _), Is.True);
         Assert.That(paths.TryGetProperty("/healthz", out _), Is.True);
         Assert.That(paths.TryGetProperty("/readyz", out _), Is.True);
 

@@ -15,4 +15,12 @@ public interface IOrderGrpcClientAdapter
     Task<ListOrdersResponse> ListOrdersAsync(
         ListOrdersRequest request,
         CancellationToken cancellationToken);
+
+    Task<UpdateOrderResponse> UpdateOrderAsync(
+        UpdateOrderRequest request,
+        CancellationToken cancellationToken);
+
+    Task<GetOrderInvoiceResponse> GetOrderInvoiceAsync(
+        GetOrderInvoiceRequest request,
+        CancellationToken cancellationToken);
 }

@@ -56,6 +56,21 @@ namespace OrderService.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(128)")
                         .HasColumnName("idempotency_key");
 
+                    b.Property<string>("InvoiceBlobName")
+                        .HasMaxLength(512)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(512)")
+                        .HasColumnName("invoice_blob_name");
+
+                    b.Property<DateTime?>("InvoiceGeneratedAt")
+                        .HasColumnType("datetime2(6)")
+                        .HasColumnName("invoice_generated_at");
+
+                    b.Property<int>("InvoiceVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("invoice_version")
+                        .HasDefaultValueSql("0");
+
                     b.Property<string>("OrderCode")
                         .IsRequired()
                         .HasMaxLength(36)
@@ -120,6 +135,8 @@ namespace OrderService.Infrastructure.Persistence.Migrations
 
                     b.ToTable("orders", null, t =>
                         {
+                            t.HasCheckConstraint("CK_orders_invoice_version", "invoice_version >= 0");
+
                             t.HasCheckConstraint("chk_orders_quantity_positive", "quantity > 0");
 
                             t.HasCheckConstraint("chk_orders_unit_price_non_negative", "unit_price >= 0");
@@ -128,6 +145,10 @@ namespace OrderService.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("OrderService.Domain.Entities.OrderSummaryView", b =>
                 {
+                    b.Property<string>("CallbackUrl")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("callback_url");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2")
                         .HasColumnName("created_at");
@@ -140,6 +161,18 @@ namespace OrderService.Infrastructure.Persistence.Migrations
                     b.Property<long>("Id")
                         .HasColumnType("bigint")
                         .HasColumnName("id");
+
+                    b.Property<string>("InvoiceBlobName")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("invoice_blob_name");
+
+                    b.Property<DateTime?>("InvoiceGeneratedAt")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("invoice_generated_at");
+
+                    b.Property<int>("InvoiceVersion")
+                        .HasColumnType("int")
+                        .HasColumnName("invoice_version");
 
                     b.Property<string>("OrderCode")
                         .IsRequired()
@@ -166,6 +199,10 @@ namespace OrderService.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("UnitPrice")
                         .HasColumnType("decimal(18,2)")
                         .HasColumnName("unit_price");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("datetime2")
+                        .HasColumnName("updated_at");
 
                     b.ToTable((string)null);
 

@@ -42,6 +42,34 @@ public static partial class OpenApiLogMessages
         int pageSize);
 
     [LoggerMessage(
+        EventId = 1005,
+        Level = LogLevel.Information,
+        Message = "Updating order {OrderCode} with SKU {Sku} (qty={Quantity}, status={Status})")]
+    public static partial void LogOrderUpdateRequested(
+        this ILogger logger,
+        string orderCode,
+        string sku,
+        int quantity,
+        string status);
+
+    [LoggerMessage(
+        EventId = 1006,
+        Level = LogLevel.Information,
+        Message = "Order {OrderCode} updated with status {Status}")]
+    public static partial void LogOrderUpdated(
+        this ILogger logger,
+        string orderCode,
+        string status);
+
+    [LoggerMessage(
+        EventId = 1007,
+        Level = LogLevel.Debug,
+        Message = "Fetching invoice for order {OrderCode} via order-service gRPC")]
+    public static partial void LogOrderInvoiceRequested(
+        this ILogger logger,
+        string orderCode);
+
+    [LoggerMessage(
         EventId = 2001,
         Level = LogLevel.Warning,
         Message = "Downstream gRPC call failed with status {GrpcStatusCode} mapped to HTTP {HttpStatusCode} (traceId={TraceId})")]

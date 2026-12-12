@@ -242,7 +242,12 @@ public sealed class GrpcSwaggerDocumentFilter : IDocumentFilter
             "deduplicated" => new OpenApiBoolean(false),
             "hasNext" => new OpenApiBoolean(true),
             "hasPrev" => new OpenApiBoolean(false),
-            "createdAtUnixMs" or "updatedAtUnixMs" => new OpenApiLong(1764000000000),
+            "createdAtUnixMs" or "updatedAtUnixMs" or "generatedAtUnixMs" => new OpenApiLong(1764000000000),
+            "blobName" => new OpenApiString("orders/2026/12/ord-01936a1b-7c4d-7000-8000-000000000001/invoice-v1.pdf"),
+            "version" => new OpenApiInteger(1),
+            "contentType" => new OpenApiString("application/pdf"),
+            "downloadPath" => new OpenApiString("/api/v1/orders/ord-01936a1b-7c4d-7000-8000-000000000001/invoice"),
+            "fileName" => new OpenApiString("invoice-ord-01936a1b-7c4d-7000-8000-000000000001-v1.pdf"),
             _ => field.FieldType switch
             {
                 FieldType.Bool => new OpenApiBoolean(false),

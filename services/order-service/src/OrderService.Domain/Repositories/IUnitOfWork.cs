@@ -12,6 +12,8 @@ public interface IUnitOfWork
     bool IsDuplicateKeyException(Exception exception);
 
     bool IsTransientDeadlockException(Exception exception);
+
+    bool IsConcurrencyConflictException(Exception exception);
 }
 
 public interface ITransactionScope : IAsyncDisposable

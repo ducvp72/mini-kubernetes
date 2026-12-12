@@ -51,6 +51,7 @@ public sealed class GlobalExceptionHandlerTests
     [TestCase(StatusCode.NotFound, StatusCodes.Status404NotFound)]
     [TestCase(StatusCode.Aborted, StatusCodes.Status409Conflict)]
     [TestCase(StatusCode.AlreadyExists, StatusCodes.Status409Conflict)]
+    [TestCase(StatusCode.FailedPrecondition, StatusCodes.Status409Conflict)]
     [TestCase(StatusCode.ResourceExhausted, StatusCodes.Status429TooManyRequests)]
     [TestCase(StatusCode.DeadlineExceeded, StatusCodes.Status504GatewayTimeout)]
     [TestCase(StatusCode.Unavailable, StatusCodes.Status503ServiceUnavailable)]
@@ -75,6 +76,21 @@ public sealed class GlobalExceptionHandlerTests
 
         using var doc = await ReadBodyJsonAsync(context);
         Assert.That(doc.RootElement.GetProperty("status").GetInt32(), Is.EqualTo(expectedHttpStatus));
+    }
+
+    [Test]
+    public async Task TryHandleAsync_FailedPreconditionOnInvoicePath_MapsTo404NotFound()
+    {
+        var context = CreateHttpContext("/api/v1/orders/550e8400-e29b-41d4-a716-446655440000/invoice");
+        var rpcEx = new RpcException(new Status(StatusCode.FailedPrecondition, "Invoice storage is disabled."));
+
+        var handled = await _sut.TryHandleAsync(context, rpcEx, CancellationToken.None);
+
+        Assert.That(handled, Is.True);
+        Assert.That(context.Response.StatusCode, Is.EqualTo(StatusCodes.Status404NotFound));
+        using var doc = await ReadBodyJsonAsync(context);
+        Assert.That(doc.RootElement.GetProperty("status").GetInt32(), Is.EqualTo(404));
+        Assert.That(doc.RootElement.GetProperty("detail").GetString(), Is.EqualTo("Invoice storage is disabled."));
     }
 
     [Test]

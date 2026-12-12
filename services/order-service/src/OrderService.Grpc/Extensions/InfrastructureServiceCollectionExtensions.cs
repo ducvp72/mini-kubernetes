@@ -7,6 +7,7 @@ using OrderService.Infrastructure.Grpc;
 using OrderService.Infrastructure.Messaging;
 using OrderService.Infrastructure.Persistence;
 using OrderService.Infrastructure.Persistence.Repositories;
+using OrderService.Infrastructure.Storage;
 
 namespace OrderService.Grpc.Extensions;
 
@@ -44,6 +45,8 @@ public static class InfrastructureServiceCollectionExtensions
 
         services.AddSingleton<DatabaseMigrationRunner>();
         services.AddSingleton<IOrderEventPublisher, KafkaOrderEventPublisher>();
+        services.AddSingleton<IInvoicePdfGenerator, SimpleInvoicePdfGenerator>();
+        services.AddSingleton<IInvoiceStorageService, AzureBlobInvoiceStorageService>();
 
         // Enable cleartext HTTP/2 (h2c) for internal gRPC communication with Go webhook-service.
         AppContext.SetSwitch("System.Net.Http.SocketsHttpHandler.Http2UnencryptedSupport", true);

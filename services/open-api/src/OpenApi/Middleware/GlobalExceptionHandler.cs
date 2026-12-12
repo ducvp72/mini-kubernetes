@@ -93,7 +93,10 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
     {
         if (exception is RpcException rpcEx)
         {
-            return MapRpcException(rpcEx, httpContext.RequestAborted.IsCancellationRequested);
+            return MapRpcException(
+                rpcEx,
+                httpContext.RequestAborted.IsCancellationRequested,
+                httpContext.Request.Path);
         }
 
         if (exception is TimeoutException)
@@ -123,7 +126,8 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
 
     private static (int StatusCode, string Title, string Detail, string Type) MapRpcException(
         RpcException rpcEx,
-        bool clientAborted)
+        bool clientAborted,
+        PathString requestPath)
     {
         var detail = string.IsNullOrWhiteSpace(rpcEx.Status.Detail)
             ? rpcEx.StatusCode.ToString()
@@ -141,7 +145,13 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
                 "Not found",
                 detail,
                 "https://tools.ietf.org/html/rfc9110#section-15.5.5"),
-            StatusCode.Aborted or StatusCode.AlreadyExists => (
+            // Invoice endpoints report disabled/unready invoice blobs as FailedPrecondition -> 404 ProblemDetails.
+            StatusCode.FailedPrecondition when requestPath.Value?.EndsWith("/invoice", StringComparison.OrdinalIgnoreCase) == true => (
+                StatusCodes.Status404NotFound,
+                "Not found",
+                detail,
+                "https://tools.ietf.org/html/rfc9110#section-15.5.5"),
+            StatusCode.Aborted or StatusCode.AlreadyExists or StatusCode.FailedPrecondition => (
                 StatusCodes.Status409Conflict,
                 "Conflict",
                 detail,

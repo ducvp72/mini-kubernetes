@@ -13,6 +13,12 @@ public static partial class OrderServiceLogMessages
     [LoggerMessage(EventId = 1003, Level = LogLevel.Warning, Message = "Transient database deadlock during order creation (attempt {Attempt}); retrying")]
     public static partial void LogOrderCreateDeadlockRetry(this ILogger logger, int attempt, Exception exception);
 
+    [LoggerMessage(EventId = 1004, Level = LogLevel.Information, Message = "Updated order {OrderCode} (SKU={Sku}, Qty={Quantity}, Status={Status})")]
+    public static partial void LogOrderUpdated(this ILogger logger, string orderCode, string sku, uint quantity, string status);
+
+    [LoggerMessage(EventId = 1005, Level = LogLevel.Warning, Message = "Optimistic concurrency conflict updating order {OrderCode}")]
+    public static partial void LogOrderUpdateConcurrencyConflict(this ILogger logger, string orderCode, Exception exception);
+
     [LoggerMessage(EventId = 2001, Level = LogLevel.Debug, Message = "Outbox relay published message {OutboxId} for key {PartitionKey} to event type {EventType}")]
     public static partial void LogOutboxMessagePublished(this ILogger logger, ulong outboxId, string partitionKey, string eventType);
 
@@ -42,6 +48,15 @@ public static partial class OrderServiceLogMessages
 
     [LoggerMessage(EventId = 3007, Level = LogLevel.Warning, Message = "Kafka consumer encountered a consume error: {Reason}")]
     public static partial void LogKafkaConsumeError(this ILogger logger, string reason, Exception exception);
+
+    [LoggerMessage(EventId = 3008, Level = LogLevel.Information, Message = "Generated and uploaded invoice v{Version} for order {OrderCode} at {BlobName}")]
+    public static partial void LogInvoiceUploaded(this ILogger logger, string orderCode, int version, string blobName);
+
+    [LoggerMessage(EventId = 3009, Level = LogLevel.Debug, Message = "Invoice storage disabled; skipped invoice generation for order {OrderCode}")]
+    public static partial void LogInvoiceSkippedDisabled(this ILogger logger, string orderCode);
+
+    [LoggerMessage(EventId = 3010, Level = LogLevel.Information, Message = "Skipped duplicate invoice generation v{TargetVersion} for order {OrderCode}")]
+    public static partial void LogInvoiceSkippedDuplicateVersion(this ILogger logger, string orderCode, int targetVersion);
 
     [LoggerMessage(EventId = 4001, Level = LogLevel.Information, Message = "Applying EF Core MySQL migrations (attempt {Attempt}/{MaxAttempts})")]
     public static partial void LogApplyingMigrations(this ILogger logger, int attempt, int maxAttempts);

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace MiniK8s.OpenApi.Contracts.Responses;
 
 public sealed record OrderItemHttpResponse(
@@ -10,4 +12,5 @@ public sealed record OrderItemHttpResponse(
     string Status,
     string? CallbackUrl,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.Never)] InvoiceHttpResponse? Invoice = null);

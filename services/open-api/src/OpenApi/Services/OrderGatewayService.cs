@@ -71,4 +71,45 @@ public sealed class OrderGatewayService : IOrderGatewayService
 
         return OrderMapper.ToHttpResponse(grpcResponse);
     }
+
+    public async Task<OrderItemHttpResponse> UpdateOrderAsync(
+        string orderCode,
+        UpdateOrderHttpRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var validated = OrderRequestValidator.ValidateUpdateOrder(orderCode, request);
+        var statusString = OrderMapper.ToStatusString(validated.Status);
+        _logger.LogOrderUpdateRequested(validated.OrderCode, validated.Sku, (int)validated.Quantity, statusString);
+
+        var grpcRequest = OrderMapper.ToGrpcRequest(validated);
+        var grpcResponse = await _grpcClient.UpdateOrderAsync(grpcRequest, cancellationToken);
+
+        if (grpcResponse.Order is null)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, $"Order '{validated.OrderCode}' was not found."));
+        }
+
+        var httpResponse = OrderMapper.ToHttpResponse(grpcResponse.Order);
+        _logger.LogOrderUpdated(httpResponse.OrderCode, httpResponse.Status);
+        return httpResponse;
+    }
+
+    public async Task<OrderInvoiceDownload> GetOrderInvoiceAsync(
+        string orderCode,
+        CancellationToken cancellationToken)
+    {
+        var validatedOrderCode = OrderRequestValidator.ValidateOrderCodeUuid(orderCode);
+        _logger.LogOrderInvoiceRequested(validatedOrderCode);
+
+        var grpcResponse = await _grpcClient.GetOrderInvoiceAsync(
+            new GetOrderInvoiceRequest { OrderCode = validatedOrderCode },
+            cancellationToken);
+
+        if (grpcResponse.Content is null || grpcResponse.Content.IsEmpty)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, $"Invoice for order '{validatedOrderCode}' was not found."));
+        }
+
+        return OrderMapper.ToHttpResponse(grpcResponse, validatedOrderCode);
+    }
 }

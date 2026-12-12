@@ -28,6 +28,7 @@ database:
 kafka:
   bootstrapServers: "127.0.0.1:19092"
   topic: "order.created"
+  orderUpdatedTopic: "order.updated"
   consumerGroupId: "order-service-workers"
   lingerMs: 5
   batchSizeBytes: 65536
@@ -41,6 +42,17 @@ outbox:
 webhookClient:
   address: "http://127.0.0.1:5002"
   timeoutSeconds: 10
+
+invoiceStorage:
+  # Set enabled: true to generate PDF invoices asynchronously and store them in Azure Blob / Azurite.
+  # In AKS, configure serviceUri and authenticate via Managed Identity / Workload Identity.
+  # Locally, leave serviceUri empty and use Azurite via connectionString.
+  enabled: false
+  serviceUri: ""
+  connectionString: "UseDevelopmentStorage=true"
+  containerName: "invoices"
+  uploadTimeoutSeconds: 10
+  downloadTimeoutSeconds: 10
 
 grpc:
   port: 5001

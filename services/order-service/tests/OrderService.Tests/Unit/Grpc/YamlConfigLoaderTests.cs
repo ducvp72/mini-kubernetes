@@ -51,12 +51,16 @@ public sealed class YamlConfigLoaderTests
 
         var config = result.Config!;
         Assert.That(config.Kafka.BootstrapServers, Is.EqualTo(expectedBootstrapServers));
+        Assert.That(config.Kafka.OrderUpdatedTopic, Is.EqualTo("order.updated"));
         Assert.That(config.WebhookClient.Address, Is.EqualTo(expectedWebhookAddress));
         Assert.That(config.Grpc.Port, Is.EqualTo(expectedGrpcPort));
         Assert.That(config.Health.Port, Is.EqualTo(expectedHealthPort));
+        Assert.That(config.InvoiceStorage.ContainerName, Is.EqualTo("invoices"));
 
         var dict = config.ToConfigurationDictionary();
         Assert.That(dict["ConnectionStrings:OrderDb"], Is.EqualTo(config.ConnectionStrings.OrderDb));
+        Assert.That(dict["Kafka:OrderUpdatedTopic"], Is.EqualTo("order.updated"));
+        Assert.That(dict["InvoiceStorage:Enabled"], Is.EqualTo(config.InvoiceStorage.Enabled.ToString()));
         Assert.That(dict["Grpc:Port"], Is.EqualTo(expectedGrpcPort.ToString()));
         Assert.That(dict["Health:Port"], Is.EqualTo(expectedHealthPort.ToString()));
     }
@@ -105,7 +109,13 @@ public sealed class YamlConfigLoaderTests
             ["ConnectionStrings__OrderDb"] = "Server=sql-override,1433;Database=orders;User Id=sa;Password=Secret@123456;Encrypt=True;TrustServerCertificate=True;",
             ["Kafka__BootstrapServers"] = "redpanda-override:9092",
             ["Kafka__Topic"] = "order.created.v2",
+            ["Kafka__OrderUpdatedTopic"] = "order.updated.v2",
             ["Kafka__ConsumerGroupId"] = "custom-group",
+            ["InvoiceStorage__Enabled"] = "true",
+            ["InvoiceStorage__ServiceUri"] = "https://stoverride.blob.core.windows.net",
+            ["InvoiceStorage__ContainerName"] = "custom-invoices",
+            ["InvoiceStorage__UploadTimeoutSeconds"] = "20",
+            ["InvoiceStorage__DownloadTimeoutSeconds"] = "15",
             ["WebhookClient__Address"] = "https://webhook.internal:8443",
             ["WebhookClient__TimeoutSeconds"] = "25",
             ["Outbox__BatchSize"] = "250",
@@ -122,7 +132,13 @@ public sealed class YamlConfigLoaderTests
         Assert.That(config.ConnectionStrings.OrderDb, Is.EqualTo(env["ConnectionStrings__OrderDb"]));
         Assert.That(config.Kafka.BootstrapServers, Is.EqualTo("redpanda-override:9092"));
         Assert.That(config.Kafka.Topic, Is.EqualTo("order.created.v2"));
+        Assert.That(config.Kafka.OrderUpdatedTopic, Is.EqualTo("order.updated.v2"));
         Assert.That(config.Kafka.ConsumerGroupId, Is.EqualTo("custom-group"));
+        Assert.That(config.InvoiceStorage.Enabled, Is.True);
+        Assert.That(config.InvoiceStorage.ServiceUri, Is.EqualTo("https://stoverride.blob.core.windows.net"));
+        Assert.That(config.InvoiceStorage.ContainerName, Is.EqualTo("custom-invoices"));
+        Assert.That(config.InvoiceStorage.UploadTimeoutSeconds, Is.EqualTo(20));
+        Assert.That(config.InvoiceStorage.DownloadTimeoutSeconds, Is.EqualTo(15));
         Assert.That(config.WebhookClient.Address, Is.EqualTo("https://webhook.internal:8443"));
         Assert.That(config.WebhookClient.TimeoutSeconds, Is.EqualTo(25));
         Assert.That(config.Outbox.BatchSize, Is.EqualTo(250));
@@ -227,6 +243,56 @@ public sealed class YamlConfigLoaderTests
 
         Assert.That(result.IsSuccess, Is.False);
         Assert.That(result.Errors, Has.Some.Contains("Grpc__Port"));
+    }
+
+    [Test]
+    public void TryLoad_EnabledInvoiceStorageWithMissingOrInvalidEndpoint_ReturnsFailFastErrors()
+    {
+        var invalidPath = Path.Combine(_tempDir, "invalid-invoice-storage.yml");
+        File.WriteAllText(
+            invalidPath,
+            """
+            connectionStrings:
+              orderDb: "Server=127.0.0.1,1433;Database=mini_k8s_local;User Id=sa;Password=Secret@123456;Encrypt=True;TrustServerCertificate=True;"
+            database:
+              commandTimeoutSeconds: 5
+              dbContextPoolSize: 16
+            kafka:
+              bootstrapServers: "127.0.0.1:19092"
+              topic: "order.created"
+              orderUpdatedTopic: ""
+              consumerGroupId: "workers"
+            outbox:
+              batchSize: 10
+              pollIntervalMs: 100
+              maxRetries: 3
+            webhookClient:
+              address: "http://127.0.0.1:5002"
+              timeoutSeconds: 5
+            invoiceStorage:
+              enabled: true
+              serviceUri: "ftp://invalid-blob"
+              connectionString: ""
+              containerName: ""
+              uploadTimeoutSeconds: 0
+              downloadTimeoutSeconds: 0
+            grpc:
+              port: 5001
+            health:
+              port: 8081
+            """);
+
+        var result = YamlConfigLoader.TryLoad(
+            _serviceRoot,
+            key => key == "CONFIG_PATH" ? invalidPath : null);
+
+        Assert.That(result.IsSuccess, Is.False);
+        var combined = string.Join("\n", result.Errors);
+        Assert.That(combined, Does.Contain("Kafka.OrderUpdatedTopic"));
+        Assert.That(combined, Does.Contain("InvoiceStorage.ContainerName"));
+        Assert.That(combined, Does.Contain("InvoiceStorage.UploadTimeoutSeconds"));
+        Assert.That(combined, Does.Contain("InvoiceStorage.DownloadTimeoutSeconds"));
+        Assert.That(combined, Does.Contain("InvoiceStorage.ServiceUri"));
     }
 
     private static string FindServiceRoot()

@@ -52,7 +52,14 @@ public sealed class OrderEventConsumerService : BackgroundService
         };
 
         using var consumer = new ConsumerBuilder<string, string>(consumerConfig).Build();
-        consumer.Subscribe(_kafkaOptions.Topic);
+        var topics = new List<string>(2) { _kafkaOptions.Topic };
+        if (!string.IsNullOrWhiteSpace(_kafkaOptions.OrderUpdatedTopic) &&
+            !string.Equals(_kafkaOptions.OrderUpdatedTopic, _kafkaOptions.Topic, StringComparison.OrdinalIgnoreCase))
+        {
+            topics.Add(_kafkaOptions.OrderUpdatedTopic);
+        }
+
+        consumer.Subscribe(topics);
 
         try
         {
@@ -78,6 +85,7 @@ public sealed class OrderEventConsumerService : BackgroundService
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var processor = scope.ServiceProvider.GetRequiredService<OrderEventProcessor>();
                 await processor.ProcessMessageAsync(
+                    consumeResult.Topic ?? string.Empty,
                     consumeResult.Message.Key ?? string.Empty,
                     consumeResult.Message.Value ?? string.Empty,
                     stoppingToken);

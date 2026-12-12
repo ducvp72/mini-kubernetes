@@ -67,6 +67,85 @@ public sealed class ControllersAndRegistrationTests
     }
 
     [Test]
+    public async Task OrdersController_UpdateOrder_Returns200Ok()
+    {
+        var serviceMock = new Mock<IOrderGatewayService>(MockBehavior.Strict);
+        var orderCode = "550e8400-e29b-41d4-a716-446655440000";
+        var request = new UpdateOrderHttpRequest("SKU-2", 2, 15m, null, "CONFIRMED");
+        var expected = new OrderItemHttpResponse(
+            orderCode, "cust-1", "SKU-2", 2, 15m, 30m, "CONFIRMED", null, DateTime.UtcNow, DateTime.UtcNow, null);
+
+        serviceMock
+            .Setup(s => s.UpdateOrderAsync(orderCode, request, CancellationToken.None))
+            .ReturnsAsync(expected);
+
+        var controller = new OrdersController(serviceMock.Object);
+        var result = await controller.UpdateOrderAsync(orderCode, request, CancellationToken.None);
+
+        var ok = result.Result as OkObjectResult;
+        Assert.That(ok, Is.Not.Null);
+        Assert.That(ok!.Value, Is.SameAs(expected));
+        serviceMock.VerifyAll();
+    }
+
+    [TestCase(false, "inline; filename=\"invoice-v1.pdf\"")]
+    [TestCase(true, "attachment; filename=\"invoice-v1.pdf\"")]
+    public async Task OrdersController_GetOrderInvoice_SetsHeadersAndReturnsFile(
+        bool download,
+        string expectedDisposition)
+    {
+        var serviceMock = new Mock<IOrderGatewayService>(MockBehavior.Strict);
+        var orderCode = "550e8400-e29b-41d4-a716-446655440000";
+        var bytes = "%PDF-1.4"u8.ToArray();
+
+        serviceMock
+            .Setup(s => s.GetOrderInvoiceAsync(orderCode, CancellationToken.None))
+            .ReturnsAsync(new OrderInvoiceDownload(bytes, "application/pdf", "orders/2026/12/invoice-v1.pdf", null));
+
+        var controller = new OrdersController(serviceMock.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var result = await controller.GetOrderInvoiceAsync(orderCode, download, CancellationToken.None);
+
+        var fileResult = result as FileContentResult;
+        Assert.That(fileResult, Is.Not.Null);
+        Assert.That(fileResult!.ContentType, Is.EqualTo("application/pdf"));
+        Assert.That(fileResult.FileContents, Is.EqualTo(bytes));
+        Assert.That(controller.Response.Headers.CacheControl.ToString(), Is.EqualTo("private, no-store"));
+        Assert.That(controller.Response.Headers.ContentDisposition.ToString(), Is.EqualTo(expectedDisposition));
+        serviceMock.VerifyAll();
+    }
+
+    [Test]
+    public async Task OrdersController_GetOrderInvoice_BlankContentTypeAndUnsafeFileName_UsesSafeFallbacks()
+    {
+        var serviceMock = new Mock<IOrderGatewayService>(MockBehavior.Strict);
+        var orderCode = "550e8400-e29b-41d4-a716-446655440000";
+        var bytes = "%PDF-1.4"u8.ToArray();
+
+        serviceMock
+            .Setup(s => s.GetOrderInvoiceAsync(orderCode, CancellationToken.None))
+            .ReturnsAsync(new OrderInvoiceDownload(bytes, "   ", "\";\r\n", null));
+
+        var controller = new OrdersController(serviceMock.Object)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
+        };
+
+        var result = await controller.GetOrderInvoiceAsync(orderCode, false, CancellationToken.None);
+
+        var fileResult = result as FileContentResult;
+        Assert.That(fileResult, Is.Not.Null);
+        Assert.That(fileResult!.ContentType, Is.EqualTo("application/pdf"));
+        Assert.That(
+            controller.Response.Headers.ContentDisposition.ToString(),
+            Is.EqualTo($"inline; filename=\"invoice-{orderCode}.pdf\""));
+        serviceMock.VerifyAll();
+    }
+
+    [Test]
     public void HealthController_Returns200WhenReadyAnd503WhenDraining()
     {
         var readinessMock = new Mock<IReadinessState>();
@@ -164,11 +243,14 @@ public sealed class ControllersAndRegistrationTests
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderCreated(loggerMock.Object, "o1", "PENDING", false);
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderGetRequested(loggerMock.Object, "o1");
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderListRequested(loggerMock.Object, "c1", 20);
+        MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderUpdateRequested(loggerMock.Object, "o1", "s1", 2, "CONFIRMED");
+        MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderUpdated(loggerMock.Object, "o1", "CONFIRMED");
+        MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogOrderInvoiceRequested(loggerMock.Object, "o1");
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogGrpcCallFailed(loggerMock.Object, Grpc.Core.StatusCode.NotFound, 404, "t1");
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogRateLimitRejected(loggerMock.Object, "GET", "/api/v1/orders", 1);
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogReadinessDraining(loggerMock.Object);
         MiniK8s.OpenApi.Logging.OpenApiLogMessages.LogUnhandledException(loggerMock.Object, new InvalidOperationException("boom"), "GET", "/x", "t1");
 
-        loggerMock.Verify(l => l.IsEnabled(It.IsAny<Microsoft.Extensions.Logging.LogLevel>()), Times.Exactly(8));
+        loggerMock.Verify(l => l.IsEnabled(It.IsAny<Microsoft.Extensions.Logging.LogLevel>()), Times.Exactly(11));
     }
 }

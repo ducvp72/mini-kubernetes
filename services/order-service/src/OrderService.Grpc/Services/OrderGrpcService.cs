@@ -1,4 +1,5 @@
 using System.Globalization;
+using Google.Protobuf;
 using Grpc.Core;
 using MiniK8s.Contracts.Order.V1;
 using OrderService.Application.Abstractions;
@@ -28,11 +29,7 @@ public sealed class OrderGrpcService : MiniK8s.Contracts.Order.V1.OrderService.O
 
         try
         {
-            if (string.IsNullOrWhiteSpace(request.UnitPrice) ||
-                !decimal.TryParse(request.UnitPrice.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var unitPrice))
-            {
-                throw new DomainValidationException("unit_price must be a valid decimal string.");
-            }
+            var unitPrice = ParseDecimal(request.UnitPrice, "unit_price");
 
             var command = new CreateOrderCommand(
                 request.IdempotencyKey,
@@ -72,19 +69,7 @@ public sealed class OrderGrpcService : MiniK8s.Contracts.Order.V1.OrderService.O
 
             return new GetOrderResponse
             {
-                Order = new OrderItem
-                {
-                    OrderCode = order.OrderCode,
-                    CustomerId = order.CustomerId,
-                    Sku = order.Sku,
-                    Quantity = order.Quantity,
-                    UnitPrice = FormatDecimal(order.UnitPrice),
-                    TotalAmount = FormatDecimal(order.TotalAmount),
-                    Status = MapStatus(order.Status),
-                    CallbackUrl = order.CallbackUrl ?? string.Empty,
-                    CreatedAtUnixMs = ToUnixMilliseconds(order.CreatedAtUtc),
-                    UpdatedAtUnixMs = ToUnixMilliseconds(order.UpdatedAtUtc)
-                }
+                Order = MapOrderItem(order)
             };
         }
         catch (Exception ex) when (GrpcStatusMapper.TryMapDomainException(ex, context.CancellationToken) is { } rpcEx)
@@ -124,20 +109,67 @@ public sealed class OrderGrpcService : MiniK8s.Contracts.Order.V1.OrderService.O
 
             foreach (var item in result.Items)
             {
-                response.Items.Add(new OrderItem
-                {
-                    OrderCode = item.OrderCode,
-                    CustomerId = item.CustomerId,
-                    Sku = item.Sku,
-                    Quantity = item.Quantity,
-                    UnitPrice = FormatDecimal(item.UnitPrice),
-                    TotalAmount = FormatDecimal(item.TotalAmount),
-                    Status = MapStatus(item.Status),
-                    CreatedAtUnixMs = ToUnixMilliseconds(item.CreatedAtUtc)
-                });
+                response.Items.Add(MapOrderItem(item));
             }
 
             return response;
+        }
+        catch (Exception ex) when (GrpcStatusMapper.TryMapDomainException(ex, context.CancellationToken) is { } rpcEx)
+        {
+            throw rpcEx;
+        }
+    }
+
+    public override async Task<UpdateOrderResponse> UpdateOrder(
+        UpdateOrderRequest request,
+        ServerCallContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        try
+        {
+            var unitPrice = ParseDecimal(request.UnitPrice, "unit_price");
+
+            var command = new UpdateOrderCommand(
+                request.OrderCode,
+                request.Sku,
+                request.Quantity,
+                unitPrice,
+                string.IsNullOrWhiteSpace(request.CallbackUrl) ? null : request.CallbackUrl,
+                MapStatus(request.Status));
+
+            var updated = await _applicationService.UpdateOrderAsync(command, context.CancellationToken);
+
+            return new UpdateOrderResponse
+            {
+                Order = MapOrderItem(updated)
+            };
+        }
+        catch (Exception ex) when (GrpcStatusMapper.TryMapDomainException(ex, context.CancellationToken) is { } rpcEx)
+        {
+            throw rpcEx;
+        }
+    }
+
+    public override async Task<GetOrderInvoiceResponse> GetOrderInvoice(
+        GetOrderInvoiceRequest request,
+        ServerCallContext context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(context);
+
+        try
+        {
+            var invoice = await _applicationService.GetOrderInvoiceAsync(request.OrderCode, context.CancellationToken);
+
+            return new GetOrderInvoiceResponse
+            {
+                Content = ByteString.CopyFrom(invoice.Content),
+                ContentType = invoice.ContentType,
+                FileName = invoice.FileName,
+                Invoice = MapInvoiceInfo(invoice.Invoice)
+            };
         }
         catch (Exception ex) when (GrpcStatusMapper.TryMapDomainException(ex, context.CancellationToken) is { } rpcEx)
         {
@@ -152,6 +184,58 @@ public sealed class OrderGrpcService : MiniK8s.Contracts.Order.V1.OrderService.O
         DomainOrderStatus.Failed => ProtoOrderStatus.Failed,
         _ => ProtoOrderStatus.Unspecified
     };
+
+    internal static DomainOrderStatus MapStatus(ProtoOrderStatus status) => status switch
+    {
+        ProtoOrderStatus.Pending => DomainOrderStatus.Pending,
+        ProtoOrderStatus.Confirmed => DomainOrderStatus.Confirmed,
+        ProtoOrderStatus.Failed => DomainOrderStatus.Failed,
+        _ => DomainOrderStatus.Unspecified
+    };
+
+    private static OrderItem MapOrderItem(OrderItemDto dto)
+    {
+        var item = new OrderItem
+        {
+            OrderCode = dto.OrderCode,
+            CustomerId = dto.CustomerId,
+            Sku = dto.Sku,
+            Quantity = dto.Quantity,
+            UnitPrice = FormatDecimal(dto.UnitPrice),
+            TotalAmount = FormatDecimal(dto.TotalAmount),
+            Status = MapStatus(dto.Status),
+            CallbackUrl = dto.CallbackUrl ?? string.Empty,
+            CreatedAtUnixMs = ToUnixMilliseconds(dto.CreatedAtUtc),
+            UpdatedAtUnixMs = ToUnixMilliseconds(dto.UpdatedAtUtc)
+        };
+
+        if (dto.Invoice is not null)
+        {
+            item.Invoice = MapInvoiceInfo(dto.Invoice);
+        }
+
+        return item;
+    }
+
+    private static InvoiceInfo MapInvoiceInfo(InvoiceInfoDto invoice) => new()
+    {
+        BlobName = invoice.BlobName,
+        Version = checked((uint)invoice.Version),
+        GeneratedAtUnixMs = ToUnixMilliseconds(invoice.GeneratedAtUtc),
+        ContentType = invoice.ContentType,
+        DownloadPath = invoice.DownloadPath
+    };
+
+    private static decimal ParseDecimal(string? rawValue, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue) ||
+            !decimal.TryParse(rawValue.Trim(), NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed))
+        {
+            throw new DomainValidationException($"{fieldName} must be a valid decimal string.");
+        }
+
+        return parsed;
+    }
 
     private static string FormatDecimal(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 

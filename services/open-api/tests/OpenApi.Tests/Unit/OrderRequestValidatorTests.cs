@@ -1,3 +1,4 @@
+using MiniK8s.Contracts.Order.V1;
 using MiniK8s.OpenApi.Contracts.Requests;
 using MiniK8s.OpenApi.Exceptions;
 using MiniK8s.OpenApi.Services;
@@ -225,5 +226,100 @@ public sealed class OrderRequestValidatorTests
         Assert.That(ex.Errors.ContainsKey("cursor"), Is.True);
         Assert.That(ex.Errors.ContainsKey("nextCursor"), Is.True);
         Assert.That(ex.Errors.ContainsKey("prevCursor"), Is.True);
+    }
+
+    [Test]
+    public void ValidateOrderCodeUuid_ValidUuid_ReturnsNormalizedLowercaseUuid()
+    {
+        var result = OrderRequestValidator.ValidateOrderCodeUuid("  550E8400-E29B-41D4-A716-446655440000  ");
+
+        Assert.That(result, Is.EqualTo("550e8400-e29b-41d4-a716-446655440000"));
+    }
+
+    [TestCase(null)]
+    [TestCase("")]
+    [TestCase("   ")]
+    [TestCase("ord-123")]
+    [TestCase("not-a-uuid")]
+    public void ValidateOrderCodeUuid_Invalid_ThrowsValidationException(string? orderCode)
+    {
+        var ex = Assert.Throws<RequestValidationException>(() =>
+            OrderRequestValidator.ValidateOrderCodeUuid(orderCode));
+
+        Assert.That(ex!.Errors.ContainsKey("orderCode"), Is.True);
+    }
+
+    [TestCase("PENDING", OrderStatus.Pending)]
+    [TestCase("confirmed", OrderStatus.Confirmed)]
+    [TestCase(" Failed ", OrderStatus.Failed)]
+    public void ValidateUpdateOrder_ValidRequest_ReturnsNormalizedInput(
+        string rawStatus,
+        OrderStatus expectedStatus)
+    {
+        var request = new UpdateOrderHttpRequest(
+            Sku: " SKU-UPD-01 ",
+            Quantity: 4,
+            UnitPrice: 12.50m,
+            CallbackUrl: "https://example.com/hook",
+            Status: rawStatus);
+
+        var result = OrderRequestValidator.ValidateUpdateOrder(
+            "550E8400-E29B-41D4-A716-446655440000",
+            request);
+
+        Assert.That(result.OrderCode, Is.EqualTo("550e8400-e29b-41d4-a716-446655440000"));
+        Assert.That(result.Sku, Is.EqualTo("SKU-UPD-01"));
+        Assert.That(result.Quantity, Is.EqualTo(4u));
+        Assert.That(result.UnitPrice, Is.EqualTo(12.50m));
+        Assert.That(result.CallbackUrl, Is.EqualTo("https://example.com/hook"));
+        Assert.That(result.Status, Is.EqualTo(expectedStatus));
+    }
+
+    [Test]
+    public void ValidateUpdateOrder_NullCallbackAndZeroUnitPrice_Succeeds()
+    {
+        var request = new UpdateOrderHttpRequest("SKU-1", 1, 0m, null, "CONFIRMED");
+
+        var result = OrderRequestValidator.ValidateUpdateOrder(
+            "550e8400-e29b-41d4-a716-446655440000",
+            request);
+
+        Assert.That(result.CallbackUrl, Is.EqualTo(string.Empty));
+        Assert.That(result.UnitPrice, Is.EqualTo(0m));
+    }
+
+    [Test]
+    public void ValidateUpdateOrder_NullBodyOrInvalidUuid_ThrowsValidationException()
+    {
+        var invalidUuid = Assert.Throws<RequestValidationException>(() =>
+            OrderRequestValidator.ValidateUpdateOrder("bad-uuid", new UpdateOrderHttpRequest("SKU-1", 1, 10m, null, "PENDING")));
+        Assert.That(invalidUuid!.Errors.ContainsKey("orderCode"), Is.True);
+
+        var nullBody = Assert.Throws<RequestValidationException>(() =>
+            OrderRequestValidator.ValidateUpdateOrder("550e8400-e29b-41d4-a716-446655440000", null));
+        Assert.That(nullBody!.Errors.ContainsKey("body"), Is.True);
+    }
+
+    [Test]
+    public void ValidateUpdateOrder_InvalidFields_CollectsAllErrors()
+    {
+        var request = new UpdateOrderHttpRequest(
+            Sku: new string('s', 65),
+            Quantity: 0,
+            UnitPrice: -1m,
+            CallbackUrl: "ftp://invalid.local/hook",
+            Status: "CANCELLED");
+
+        var ex = Assert.Throws<RequestValidationException>(() =>
+            OrderRequestValidator.ValidateUpdateOrder("550e8400-e29b-41d4-a716-446655440000", request));
+
+        Assert.That(ex!.Errors.Keys, Is.EquivalentTo(new[]
+        {
+            "sku",
+            "quantity",
+            "unitPrice",
+            "callbackUrl",
+            "status"
+        }));
     }
 }

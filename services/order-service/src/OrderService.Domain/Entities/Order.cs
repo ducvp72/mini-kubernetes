@@ -12,6 +12,7 @@ public sealed class Order : BaseEntity<ulong>
     public const int MaxCustomerIdLength = 64;
     public const int MaxSkuLength = 64;
     public const int MaxCallbackUrlLength = 512;
+    public const int MaxInvoiceBlobNameLength = 512;
     public const uint MaxSimulateWorkMs = 5000;
     public const decimal MaxUnitPrice = 999_999_999_999_999.99m;
 
@@ -39,6 +40,12 @@ public sealed class Order : BaseEntity<ulong>
 
     public uint SimulateWorkMs { get; private set; }
 
+    public string? InvoiceBlobName { get; private set; }
+
+    public int InvoiceVersion { get; private set; }
+
+    public DateTime? InvoiceGeneratedAt { get; private set; }
+
     // Pattern: Factory — enforces Order invariants and raises OrderCreatedDomainEvent on aggregate creation.
     public static Order Create(
         string idempotencyKey,
@@ -54,21 +61,7 @@ public sealed class Order : BaseEntity<ulong>
         var normalizedIdempotencyKey = ValidateRequiredText(idempotencyKey, nameof(idempotencyKey), MaxIdempotencyKeyLength);
         var normalizedCustomerId = ValidateRequiredText(customerId, nameof(customerId), MaxCustomerIdLength);
         var normalizedSku = ValidateRequiredText(sku, nameof(sku), MaxSkuLength);
-
-        if (quantity == 0)
-        {
-            throw new DomainValidationException("Quantity must be greater than zero.");
-        }
-
-        if (unitPrice < 0 || unitPrice > MaxUnitPrice)
-        {
-            throw new DomainValidationException($"Unit price must be between 0 and {MaxUnitPrice}.");
-        }
-
-        if (Math.Round(unitPrice, 2, MidpointRounding.AwayFromZero) != unitPrice)
-        {
-            throw new DomainValidationException("Unit price must have at most 2 decimal places.");
-        }
+        ValidateQuantityAndUnitPrice(quantity, unitPrice);
 
         if (simulateWorkMs > MaxSimulateWorkMs)
         {
@@ -139,6 +132,98 @@ public sealed class Order : BaseEntity<ulong>
         Status = OrderStatus.Failed;
         RowVersion++;
         UpdatedAt = TimestampPrecision.ToUtcMicroseconds(utcNow);
+    }
+
+    public static void ValidateUpdateInputs(
+        string sku,
+        uint quantity,
+        decimal unitPrice,
+        string? callbackUrl,
+        OrderStatus status)
+    {
+        _ = ValidateRequiredText(sku, nameof(sku), MaxSkuLength);
+        ValidateQuantityAndUnitPrice(quantity, unitPrice);
+        _ = ValidateOptionalCallbackUrl(callbackUrl);
+        ValidateMutableStatus(status);
+    }
+
+    public void UpdateDetails(
+        string sku,
+        uint quantity,
+        decimal unitPrice,
+        string? callbackUrl,
+        OrderStatus status,
+        DateTime utcNow)
+    {
+        var normalizedSku = ValidateRequiredText(sku, nameof(sku), MaxSkuLength);
+        ValidateQuantityAndUnitPrice(quantity, unitPrice);
+        var normalizedCallbackUrl = ValidateOptionalCallbackUrl(callbackUrl);
+        ValidateMutableStatus(status);
+
+        var timestamp = TimestampPrecision.ToUtcMicroseconds(utcNow);
+
+        Sku = normalizedSku;
+        Quantity = quantity;
+        UnitPrice = unitPrice;
+        CallbackUrl = normalizedCallbackUrl;
+        Status = status;
+        RowVersion++;
+        UpdatedAt = timestamp;
+
+        AddDomainEvent(new OrderUpdatedDomainEvent(
+            Guid.NewGuid(),
+            OrderCode,
+            CustomerId,
+            Sku,
+            Quantity,
+            UnitPrice,
+            CallbackUrl,
+            Status,
+            InvoiceVersion,
+            RowVersion,
+            timestamp));
+    }
+
+    public void AttachInvoice(string blobName, int version, DateTime generatedAtUtc)
+    {
+        var normalizedBlobName = ValidateRequiredText(blobName, nameof(blobName), MaxInvoiceBlobNameLength);
+        if (version <= 0)
+        {
+            throw new DomainValidationException("Invoice version must be greater than zero.");
+        }
+
+        var normalizedTimestamp = TimestampPrecision.ToUtcMicroseconds(generatedAtUtc);
+        InvoiceBlobName = normalizedBlobName;
+        InvoiceVersion = version;
+        InvoiceGeneratedAt = normalizedTimestamp;
+        RowVersion++;
+        UpdatedAt = normalizedTimestamp;
+    }
+
+    private static void ValidateQuantityAndUnitPrice(uint quantity, decimal unitPrice)
+    {
+        if (quantity == 0)
+        {
+            throw new DomainValidationException("Quantity must be greater than zero.");
+        }
+
+        if (unitPrice < 0 || unitPrice > MaxUnitPrice)
+        {
+            throw new DomainValidationException($"Unit price must be between 0 and {MaxUnitPrice}.");
+        }
+
+        if (Math.Round(unitPrice, 2, MidpointRounding.AwayFromZero) != unitPrice)
+        {
+            throw new DomainValidationException("Unit price must have at most 2 decimal places.");
+        }
+    }
+
+    private static void ValidateMutableStatus(OrderStatus status)
+    {
+        if (!Enum.IsDefined(status) || status == OrderStatus.Unspecified)
+        {
+            throw new DomainValidationException($"Status '{status}' is not valid.");
+        }
     }
 
     private static string ValidateRequiredText(string? value, string fieldName, int maxLength)

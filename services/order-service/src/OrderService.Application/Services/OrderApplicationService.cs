@@ -16,6 +16,7 @@ public sealed class OrderApplicationService : IOrderApplicationService
 {
     public const int DefaultPageSize = 20;
     public const int MaxPageSize = 100;
+    public const string InvoiceContentType = "application/pdf";
     private const int MaxTransientDeadlockAttempts = 3;
 
     private static readonly JsonSerializerOptions EventJsonOptions = new()
@@ -27,6 +28,7 @@ public sealed class OrderApplicationService : IOrderApplicationService
     private readonly IOutboxRepository _outboxRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly ICursorTokenCodec _cursorCodec;
+    private readonly IInvoiceStorageService _invoiceStorageService;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<OrderApplicationService> _logger;
 
@@ -35,6 +37,7 @@ public sealed class OrderApplicationService : IOrderApplicationService
         IOutboxRepository outboxRepository,
         IUnitOfWork unitOfWork,
         ICursorTokenCodec cursorCodec,
+        IInvoiceStorageService invoiceStorageService,
         TimeProvider timeProvider,
         ILogger<OrderApplicationService> logger)
     {
@@ -42,6 +45,7 @@ public sealed class OrderApplicationService : IOrderApplicationService
         ArgumentNullException.ThrowIfNull(outboxRepository);
         ArgumentNullException.ThrowIfNull(unitOfWork);
         ArgumentNullException.ThrowIfNull(cursorCodec);
+        ArgumentNullException.ThrowIfNull(invoiceStorageService);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
@@ -49,6 +53,7 @@ public sealed class OrderApplicationService : IOrderApplicationService
         _outboxRepository = outboxRepository;
         _unitOfWork = unitOfWork;
         _cursorCodec = cursorCodec;
+        _invoiceStorageService = invoiceStorageService;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -168,36 +173,122 @@ public sealed class OrderApplicationService : IOrderApplicationService
         throw new ConcurrencyConflictException("Order creation failed after bounded deadlock retries.");
     }
 
-    public async Task<OrderDetailsDto> GetOrderAsync(string orderCode, CancellationToken ct = default)
+    public async Task<OrderItemDto> GetOrderAsync(string orderCode, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(orderCode))
+        var normalizedCode = NormalizeAndValidateOrderCode(orderCode);
+
+        var order = await _orderRepository.GetByOrderCodeAsync(normalizedCode, ct)
+            ?? throw new OrderNotFoundException(normalizedCode);
+
+        return MapOrderItem(order);
+    }
+
+    // Pattern: Unit of Work + Transactional Outbox — updates Order with optimistic concurrency and persists order.updated atomically.
+    public async Task<OrderItemDto> UpdateOrderAsync(UpdateOrderCommand command, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+
+        var normalizedCode = NormalizeAndValidateOrderCode(command.OrderCode);
+        Order.ValidateUpdateInputs(command.Sku, command.Quantity, command.UnitPrice, command.CallbackUrl, command.Status);
+
+        await using var transaction = await _unitOfWork.BeginTransactionAsync(ct);
+        try
         {
-            throw new DomainValidationException("orderCode is required.");
+            var order = await _orderRepository.GetByOrderCodeForUpdateAsync(normalizedCode, ct)
+                ?? throw new OrderNotFoundException(normalizedCode);
+
+            var nowUtc = _timeProvider.GetUtcNow().UtcDateTime;
+            order.UpdateDetails(
+                command.Sku,
+                command.Quantity,
+                command.UnitPrice,
+                command.CallbackUrl,
+                command.Status,
+                nowUtc);
+
+            _orderRepository.Update(order);
+
+            var updatedEvent = order.DomainEvents.OfType<OrderUpdatedDomainEvent>().First();
+            var integrationEvent = new OrderUpdatedIntegrationEvent(
+                updatedEvent.EventId,
+                order.Id,
+                order.OrderCode,
+                order.CustomerId,
+                order.Sku,
+                order.Quantity,
+                order.UnitPrice,
+                order.CallbackUrl,
+                order.Status,
+                updatedEvent.CurrentInvoiceVersion + 1,
+                order.RowVersion,
+                order.UpdatedAt);
+
+            var payloadJson = JsonSerializer.Serialize(integrationEvent, EventJsonOptions);
+            var outboxMessage = OutboxMessage.Create(
+                order.Id,
+                OrderEventConstants.OrderUpdatedEventType,
+                order.OrderCode,
+                payloadJson,
+                order.UpdatedAt);
+
+            await _outboxRepository.AddAsync(outboxMessage, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            await transaction.CommitAsync(ct);
+            order.ClearDomainEvents();
+
+            _logger.LogOrderUpdated(order.OrderCode, order.Sku, order.Quantity, order.Status.ToString());
+            return MapOrderItem(order);
+        }
+        catch (Exception ex) when (_unitOfWork.IsConcurrencyConflictException(ex))
+        {
+            await transaction.RollbackAsync(ct);
+            _unitOfWork.ClearChangeTracker();
+            _logger.LogOrderUpdateConcurrencyConflict(normalizedCode, ex);
+            throw new ConcurrencyConflictException($"Order '{normalizedCode}' was modified concurrently.");
+        }
+        catch
+        {
+            await transaction.RollbackAsync(ct);
+            _unitOfWork.ClearChangeTracker();
+            throw;
+        }
+    }
+
+    public async Task<GetOrderInvoiceResult> GetOrderInvoiceAsync(string orderCode, CancellationToken ct = default)
+    {
+        var normalizedCode = NormalizeAndValidateOrderCode(orderCode);
+
+        if (!_invoiceStorageService.IsEnabled)
+        {
+            throw new InvoiceUnavailableException("Invoice storage is disabled.");
         }
 
-        var normalizedCode = orderCode.Trim();
-        if (normalizedCode.Length != Order.OrderCodeLength)
-        {
-            throw new DomainValidationException($"orderCode must be exactly {Order.OrderCodeLength} characters.");
-        }
+        var order = await _orderRepository.GetByOrderCodeAsync(normalizedCode, ct)
+            ?? throw new OrderNotFoundException(normalizedCode);
 
-        var order = await _orderRepository.GetByOrderCodeAsync(normalizedCode, ct);
-        if (order is null)
-        {
-            throw new OrderNotFoundException(normalizedCode);
-        }
-
-        return new OrderDetailsDto(
+        var invoiceInfo = BuildInvoiceInfo(
             order.OrderCode,
-            order.CustomerId,
-            order.Sku,
-            order.Quantity,
-            order.UnitPrice,
-            order.TotalAmount,
-            order.Status,
-            order.CallbackUrl,
-            order.CreatedAt,
-            order.UpdatedAt);
+            order.InvoiceBlobName,
+            order.InvoiceVersion,
+            order.InvoiceGeneratedAt);
+
+        if (invoiceInfo is null)
+        {
+            throw new InvoiceUnavailableException($"Invoice has not been generated for order '{normalizedCode}'.");
+        }
+
+        var content = await _invoiceStorageService.DownloadInvoiceAsync(invoiceInfo.BlobName, ct);
+        if (content is null || content.Length == 0)
+        {
+            throw new InvoiceUnavailableException($"Invoice blob '{invoiceInfo.BlobName}' is unavailable.");
+        }
+
+        return new GetOrderInvoiceResult(
+            content,
+            InvoiceContentType,
+            $"invoice-{order.OrderCode}-v{invoiceInfo.Version}.pdf",
+            invoiceInfo);
     }
 
     // Pattern: Keyset Pagination — bidirectional (created_at, id) traversal with pageSize + 1 lookahead and zero COUNT(*).
@@ -284,18 +375,76 @@ public sealed class OrderApplicationService : IOrderApplicationService
         var nextCursorToken = hasNext ? _cursorCodec.Encode(new CursorPosition(last.CreatedAt, last.Id)) : null;
         var prevCursorToken = hasPrev ? _cursorCodec.Encode(new CursorPosition(first.CreatedAt, first.Id)) : null;
 
-        var items = pageSlice
-            .Select(static row => new OrderSummaryDto(
-                row.OrderCode,
-                row.CustomerId,
-                row.Sku,
-                row.Quantity,
-                row.UnitPrice,
-                row.TotalAmount,
-                row.Status,
-                row.CreatedAt))
-            .ToArray();
+        var items = new OrderItemDto[pageSlice.Count];
+        for (var i = 0; i < pageSlice.Count; i++)
+        {
+            items[i] = MapOrderItem(pageSlice[i]);
+        }
 
         return new ListOrdersResult(items, nextCursorToken, prevCursorToken, hasNext, hasPrev);
+    }
+
+    private static string NormalizeAndValidateOrderCode(string orderCode)
+    {
+        if (string.IsNullOrWhiteSpace(orderCode))
+        {
+            throw new DomainValidationException("orderCode is required.");
+        }
+
+        var normalizedCode = orderCode.Trim();
+        if (normalizedCode.Length != Order.OrderCodeLength)
+        {
+            throw new DomainValidationException($"orderCode must be exactly {Order.OrderCodeLength} characters.");
+        }
+
+        return normalizedCode;
+    }
+
+    private OrderItemDto MapOrderItem(Order order) => new(
+        order.OrderCode,
+        order.CustomerId,
+        order.Sku,
+        order.Quantity,
+        order.UnitPrice,
+        order.TotalAmount,
+        order.Status,
+        order.CallbackUrl,
+        order.CreatedAt,
+        order.UpdatedAt,
+        BuildInvoiceInfo(order.OrderCode, order.InvoiceBlobName, order.InvoiceVersion, order.InvoiceGeneratedAt));
+
+    private OrderItemDto MapOrderItem(OrderSummaryView row) => new(
+        row.OrderCode,
+        row.CustomerId,
+        row.Sku,
+        row.Quantity,
+        row.UnitPrice,
+        row.TotalAmount,
+        row.Status,
+        row.CallbackUrl,
+        row.CreatedAt,
+        row.UpdatedAt,
+        BuildInvoiceInfo(row.OrderCode, row.InvoiceBlobName, row.InvoiceVersion, row.InvoiceGeneratedAt));
+
+    private InvoiceInfoDto? BuildInvoiceInfo(
+        string orderCode,
+        string? blobName,
+        int version,
+        DateTime? generatedAtUtc)
+    {
+        if (!_invoiceStorageService.IsEnabled ||
+            string.IsNullOrWhiteSpace(blobName) ||
+            version <= 0 ||
+            !generatedAtUtc.HasValue)
+        {
+            return null;
+        }
+
+        return new InvoiceInfoDto(
+            blobName,
+            version,
+            generatedAtUtc.Value,
+            InvoiceContentType,
+            $"/api/v1/orders/{orderCode}/invoice");
     }
 }

@@ -578,3 +578,173 @@ func TestDispatcher_DefaultsAndHelpers(t *testing.T) {
 		t.Fatalf("sleepWithContext(0) returned error: %v", err)
 	}
 }
+
+func TestDispatcher_HTTPProxyAndNoProxy(t *testing.T) {
+	// t.Setenv mutates process-wide environment variables, so this test and its subtests must not run in parallel.
+	// Note: Go's http.ProxyFromEnvironment caches environment variables once per process via sync.Once,
+	// so all proxy/no-proxy scenarios share one proxy server and one environment configuration.
+	var (
+		upstreamCalls atomic.Int32
+		proxyCalls    atomic.Int32
+		ssrfCalls     atomic.Int32
+		gotProxyHost  string
+		gotPayload    CallbackPayload
+		mu            sync.Mutex
+	)
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		var payload CallbackPayload
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode upstream payload: %v", err)
+		}
+		mu.Lock()
+		gotPayload = payload
+		mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer upstream.Close()
+
+	directClient := &http.Client{Timeout: time.Second}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyCalls.Add(1)
+
+		if r.URL.Hostname() == "169.254.169.254" {
+			ssrfCalls.Add(1)
+			w.Header().Set("X-Squid-Error", "ERR_ACCESS_DENIED 0")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+
+		mu.Lock()
+		gotProxyHost = r.Host
+		mu.Unlock()
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read proxy body: %v", err)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+
+		fwdReq, err := http.NewRequestWithContext(r.Context(), r.Method, upstream.URL+r.URL.Path, strings.NewReader(string(body)))
+		if err != nil {
+			t.Errorf("build forwarded request: %v", err)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fwdReq.Header = r.Header.Clone()
+
+		resp, err := directClient.Do(fwdReq)
+		if err != nil {
+			t.Errorf("forward request to upstream: %v", err)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+	}))
+	defer proxy.Close()
+
+	t.Setenv("http_proxy", "")
+	t.Setenv("https_proxy", "")
+	t.Setenv("no_proxy", "")
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1,10.255.255.1")
+
+	t.Run("routes outbound callback through HTTP_PROXY", func(t *testing.T) {
+		d := New(Options{
+			MaxConcurrent:  2,
+			AttemptTimeout: time.Second,
+			MaxAttempts:    2,
+			BaseBackoff:    5 * time.Millisecond,
+			Logger:         quietLogger(),
+		})
+		defer d.CloseIdleConnections()
+
+		res, err := d.Dispatch(context.Background(), Request{
+			OrderCode:            "ord-proxy-001",
+			Status:               "CONFIRMED",
+			CallbackURL:          "http://callback.example.test:8090/webhook",
+			CorrelationID:        "corr-proxy-001",
+			EventTimestampUnixMs: 1732345678902,
+		})
+		if err != nil {
+			t.Fatalf("Dispatch() returned unexpected error: %v", err)
+		}
+		if !res.Delivered || res.HTTPStatusCode != http.StatusOK || res.Attempts != 1 {
+			t.Fatalf("unexpected result: %+v", res)
+		}
+		if proxyCalls.Load() != 1 || upstreamCalls.Load() != 1 {
+			t.Fatalf("expected 1 proxy call and 1 upstream call, got proxy=%d upstream=%d", proxyCalls.Load(), upstreamCalls.Load())
+		}
+		mu.Lock()
+		host := gotProxyHost
+		payload := gotPayload
+		mu.Unlock()
+		if host != "callback.example.test:8090" {
+			t.Errorf("proxy saw Host = %q, want callback.example.test:8090", host)
+		}
+		if payload.OrderCode != "ord-proxy-001" || payload.CorrelationID != "corr-proxy-001" {
+			t.Errorf("unexpected forwarded payload: %+v", payload)
+		}
+	})
+
+	t.Run("handles proxy 403 Forbidden SSRF rejection cleanly without retrying", func(t *testing.T) {
+		beforeProxyCalls := proxyCalls.Load()
+		d := New(Options{
+			MaxConcurrent:  2,
+			AttemptTimeout: time.Second,
+			MaxAttempts:    3,
+			BaseBackoff:    5 * time.Millisecond,
+			Logger:         quietLogger(),
+		})
+		defer d.CloseIdleConnections()
+
+		res, err := d.Dispatch(context.Background(), Request{
+			OrderCode:     "ord-ssrf-403",
+			Status:        "CONFIRMED",
+			CallbackURL:   "http://169.254.169.254/latest/meta-data/",
+			CorrelationID: "corr-ssrf-403",
+		})
+		if err != nil {
+			t.Fatalf("expected nil transport error on proxy 403, got: %v", err)
+		}
+		if res.Delivered || res.HTTPStatusCode != http.StatusForbidden || res.Attempts != 1 {
+			t.Fatalf("unexpected result for proxy 403: %+v", res)
+		}
+		if !strings.Contains(res.ErrorMessage, "403") {
+			t.Errorf("ErrorMessage = %q, expected status 403 detail", res.ErrorMessage)
+		}
+		if proxyCalls.Load()-beforeProxyCalls != 1 || ssrfCalls.Load() != 1 {
+			t.Fatalf("expected exactly 1 SSRF proxy attempt, got delta=%d ssrf=%d", proxyCalls.Load()-beforeProxyCalls, ssrfCalls.Load())
+		}
+	})
+
+	t.Run("respects NO_PROXY bypass for excluded destinations", func(t *testing.T) {
+		beforeProxyCalls := proxyCalls.Load()
+		d := New(Options{
+			MaxConcurrent:  2,
+			AttemptTimeout: 50 * time.Millisecond,
+			MaxAttempts:    1,
+			Logger:         quietLogger(),
+		})
+		defer d.CloseIdleConnections()
+
+		res, err := d.Dispatch(context.Background(), Request{
+			OrderCode:   "ord-noproxy-bypass",
+			Status:      "CONFIRMED",
+			CallbackURL: "http://10.255.255.1:8080/callback",
+		})
+		if err != nil {
+			t.Fatalf("expected nil error on direct timeout/dial failure, got: %v", err)
+		}
+		if res.Delivered {
+			t.Fatalf("expected Delivered=false for unreachable direct NO_PROXY target, got %+v", res)
+		}
+		if proxyCalls.Load() != beforeProxyCalls {
+			t.Fatalf("expected NO_PROXY to bypass HTTP_PROXY, got %d extra proxy calls", proxyCalls.Load()-beforeProxyCalls)
+		}
+	})
+}

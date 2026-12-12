@@ -6,6 +6,8 @@ namespace MiniK8s.OpenApi.Services;
 
 public static class OrderMapper
 {
+    private const string DefaultInvoiceContentType = "application/pdf";
+
     public static CreateOrderRequest ToGrpcRequest(ValidatedCreateOrderInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -19,6 +21,21 @@ public static class OrderMapper
             UnitPrice = input.UnitPrice.ToString(CultureInfo.InvariantCulture),
             CallbackUrl = input.CallbackUrl,
             SimulateWorkMs = input.SimulateWorkMs
+        };
+    }
+
+    public static UpdateOrderRequest ToGrpcRequest(ValidatedUpdateOrderInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+
+        return new UpdateOrderRequest
+        {
+            OrderCode = input.OrderCode,
+            Sku = input.Sku,
+            Quantity = input.Quantity,
+            UnitPrice = input.UnitPrice.ToString(CultureInfo.InvariantCulture),
+            CallbackUrl = input.CallbackUrl,
+            Status = input.Status
         };
     }
 
@@ -60,17 +77,18 @@ public static class OrderMapper
             ToStatusString(item.Status),
             string.IsNullOrWhiteSpace(item.CallbackUrl) ? null : item.CallbackUrl,
             FromUnixMs(item.CreatedAtUnixMs),
-            FromUnixMs(item.UpdatedAtUnixMs));
+            FromUnixMs(item.UpdatedAtUnixMs),
+            ToInvoiceHttpResponse(item.Invoice, item.OrderCode));
     }
 
     public static ListOrdersHttpResponse ToHttpResponse(ListOrdersResponse response)
     {
         ArgumentNullException.ThrowIfNull(response);
 
-        var items = new OrderSummaryHttpResponse[response.Items.Count];
+        var items = new OrderItemHttpResponse[response.Items.Count];
         for (var i = 0; i < response.Items.Count; i++)
         {
-            items[i] = ToSummaryHttpResponse(response.Items[i]);
+            items[i] = ToHttpResponse(response.Items[i]);
         }
 
         return new ListOrdersHttpResponse(
@@ -81,19 +99,44 @@ public static class OrderMapper
             response.HasPrev);
     }
 
-    public static OrderSummaryHttpResponse ToSummaryHttpResponse(OrderItem summary)
+    public static InvoiceHttpResponse? ToInvoiceHttpResponse(InvoiceInfo? invoice, string orderCode)
     {
-        ArgumentNullException.ThrowIfNull(summary);
+        if (invoice is null || (string.IsNullOrWhiteSpace(invoice.BlobName) && invoice.Version == 0))
+        {
+            return null;
+        }
 
-        return new OrderSummaryHttpResponse(
-            summary.OrderCode,
-            summary.CustomerId,
-            summary.Sku,
-            summary.Quantity,
-            ParseDecimal(summary.UnitPrice),
-            ParseDecimal(summary.TotalAmount),
-            ToStatusString(summary.Status),
-            FromUnixMs(summary.CreatedAtUnixMs));
+        var contentType = string.IsNullOrWhiteSpace(invoice.ContentType)
+            ? DefaultInvoiceContentType
+            : invoice.ContentType;
+        var downloadPath = string.IsNullOrWhiteSpace(invoice.DownloadPath)
+            ? $"/api/v1/orders/{orderCode}/invoice"
+            : invoice.DownloadPath;
+
+        return new InvoiceHttpResponse(
+            invoice.BlobName,
+            invoice.Version,
+            FromUnixMs(invoice.GeneratedAtUnixMs),
+            contentType,
+            downloadPath);
+    }
+
+    public static OrderInvoiceDownload ToHttpResponse(GetOrderInvoiceResponse response, string orderCode)
+    {
+        ArgumentNullException.ThrowIfNull(response);
+
+        var contentType = string.IsNullOrWhiteSpace(response.ContentType)
+            ? DefaultInvoiceContentType
+            : response.ContentType;
+        var fileName = string.IsNullOrWhiteSpace(response.FileName)
+            ? $"invoice-{orderCode}.pdf"
+            : response.FileName;
+
+        return new OrderInvoiceDownload(
+            response.Content.ToByteArray(),
+            contentType,
+            fileName,
+            ToInvoiceHttpResponse(response.Invoice, orderCode));
     }
 
     public static string ToStatusString(OrderStatus status) => status switch

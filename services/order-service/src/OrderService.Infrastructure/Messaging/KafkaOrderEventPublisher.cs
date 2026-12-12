@@ -1,6 +1,7 @@
 using Confluent.Kafka;
 using Microsoft.Extensions.Options;
 using OrderService.Application.Abstractions;
+using OrderService.Application.Events;
 using OrderService.Application.Options;
 
 namespace OrderService.Infrastructure.Messaging;
@@ -10,6 +11,7 @@ public sealed class KafkaOrderEventPublisher : IOrderEventPublisher, IDisposable
 {
     private readonly IProducer<string, string> _producer;
     private readonly string _defaultTopic;
+    private readonly string _orderUpdatedTopic;
     private bool _disposed;
 
     public KafkaOrderEventPublisher(IOptions<KafkaOptions> options)
@@ -17,6 +19,7 @@ public sealed class KafkaOrderEventPublisher : IOrderEventPublisher, IDisposable
         ArgumentNullException.ThrowIfNull(options);
         var kafkaOptions = options.Value;
         _defaultTopic = kafkaOptions.Topic;
+        _orderUpdatedTopic = kafkaOptions.OrderUpdatedTopic;
 
         var config = new ProducerConfig
         {
@@ -38,7 +41,7 @@ public sealed class KafkaOrderEventPublisher : IOrderEventPublisher, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(partitionKey);
         ArgumentException.ThrowIfNullOrWhiteSpace(payload);
 
-        var topic = string.IsNullOrWhiteSpace(eventType) ? _defaultTopic : eventType;
+        var topic = ResolveTopic(eventType);
         var message = new Message<string, string>
         {
             Key = partitionKey,
@@ -46,6 +49,22 @@ public sealed class KafkaOrderEventPublisher : IOrderEventPublisher, IDisposable
         };
 
         await _producer.ProduceAsync(topic, message, ct);
+    }
+
+    private string ResolveTopic(string eventType)
+    {
+        if (string.IsNullOrWhiteSpace(eventType) ||
+            string.Equals(eventType, OrderEventConstants.OrderCreatedEventType, StringComparison.OrdinalIgnoreCase))
+        {
+            return _defaultTopic;
+        }
+
+        if (string.Equals(eventType, OrderEventConstants.OrderUpdatedEventType, StringComparison.OrdinalIgnoreCase))
+        {
+            return _orderUpdatedTopic;
+        }
+
+        return eventType;
     }
 
     public void Dispose()

@@ -12,6 +12,7 @@ namespace MiniK8s.OpenApi.Controllers;
 [EnableRateLimiting(RateLimitingExtensions.ApiPolicyName)]
 public sealed class OrdersController : ControllerBase
 {
+    private const string DefaultInvoiceContentType = "application/pdf";
     private readonly IOrderGatewayService _orderGatewayService;
 
     public OrdersController(IOrderGatewayService orderGatewayService)
@@ -57,5 +58,62 @@ public sealed class OrdersController : ControllerBase
         var query = new ListOrdersQueryParameters(customerId, pageSize, nextCursor, prevCursor);
         var response = await _orderGatewayService.ListOrdersAsync(query, cancellationToken);
         return Ok(response);
+    }
+
+    [HttpPut("{orderCode}")]
+    [ProducesResponseType(typeof(OrderItemHttpResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<OrderItemHttpResponse>> UpdateOrderAsync(
+        [FromRoute] string orderCode,
+        [FromBody] UpdateOrderHttpRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var response = await _orderGatewayService.UpdateOrderAsync(orderCode, request, cancellationToken);
+        return Ok(response);
+    }
+
+    [HttpGet("{orderCode}/invoice")]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetOrderInvoiceAsync(
+        [FromRoute] string orderCode,
+        [FromQuery] bool download = false,
+        CancellationToken cancellationToken = default)
+    {
+        var invoice = await _orderGatewayService.GetOrderInvoiceAsync(orderCode, cancellationToken);
+        var contentType = string.IsNullOrWhiteSpace(invoice.ContentType)
+            ? DefaultInvoiceContentType
+            : invoice.ContentType;
+        var fileName = SanitizeFileName(invoice.FileName, orderCode);
+        var dispositionType = download ? "attachment" : "inline";
+
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers.ContentDisposition = $"{dispositionType}; filename=\"{fileName}\"";
+
+        return File(invoice.Content, contentType);
+    }
+
+    private static string SanitizeFileName(string? rawFileName, string orderCode)
+    {
+        var fileName = Path.GetFileName(rawFileName?.Trim() ?? string.Empty);
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            fileName = fileName
+                .Replace("\"", string.Empty, StringComparison.Ordinal)
+                .Replace(";", string.Empty, StringComparison.Ordinal)
+                .Replace("\r", string.Empty, StringComparison.Ordinal)
+                .Replace("\n", string.Empty, StringComparison.Ordinal);
+        }
+
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            return fileName;
+        }
+
+        var safeOrderCode = Path.GetFileName(orderCode.Trim());
+        return string.IsNullOrWhiteSpace(safeOrderCode) ? "invoice.pdf" : $"invoice-{safeOrderCode}.pdf";
     }
 }

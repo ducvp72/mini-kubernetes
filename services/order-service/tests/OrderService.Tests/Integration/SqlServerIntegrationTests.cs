@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
+using OrderService.Application.Abstractions;
 using OrderService.Application.Dtos;
 using OrderService.Application.Options;
 using OrderService.Application.Pagination;
@@ -14,6 +15,7 @@ using OrderService.Domain.Entities;
 using OrderService.Domain.Enums;
 using OrderService.Infrastructure.Persistence;
 using OrderService.Infrastructure.Persistence.Repositories;
+using OrderService.Infrastructure.Storage;
 using Testcontainers.MsSql;
 
 namespace OrderService.Tests.Integration;
@@ -261,6 +263,7 @@ public sealed class SqlServerIntegrationTests
             new OutboxRepository(db),
             new EfUnitOfWork(db),
             new CursorTokenCodec(),
+            new AzureBlobInvoiceStorageService(Microsoft.Extensions.Options.Options.Create(new InvoiceStorageOptions { Enabled = false })),
             TimeProvider.System,
             NullLogger<OrderApplicationService>.Instance);
 

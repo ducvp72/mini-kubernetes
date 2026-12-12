@@ -17,4 +17,13 @@ public interface IOrderGatewayService
     Task<ListOrdersHttpResponse> ListOrdersAsync(
         ListOrdersQueryParameters query,
         CancellationToken cancellationToken);
+
+    Task<OrderItemHttpResponse> UpdateOrderAsync(
+        string orderCode,
+        UpdateOrderHttpRequest? request,
+        CancellationToken cancellationToken);
+
+    Task<OrderInvoiceDownload> GetOrderInvoiceAsync(
+        string orderCode,
+        CancellationToken cancellationToken);
 }

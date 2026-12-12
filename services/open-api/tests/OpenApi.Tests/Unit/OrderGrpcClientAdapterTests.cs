@@ -104,11 +104,53 @@ public sealed class OrderGrpcClientAdapterTests
     }
 
     [Test]
+    public async Task UpdateOrderAsync_PassesStrictDeadlineAndCancellationToken()
+    {
+        using var cts = new CancellationTokenSource();
+        var request = new UpdateOrderRequest { OrderCode = "ord-3", Sku = "SKU-3" };
+        var expectedResponse = new UpdateOrderResponse { Order = new OrderItem { OrderCode = "ord-3" } };
+        var expectedDeadline = _fixedNow.UtcDateTime.AddSeconds(7);
+
+        _clientMock
+            .Setup(c => c.UpdateOrderAsync(
+                request,
+                It.Is<CallOptions>(o => o.Deadline == expectedDeadline && o.CancellationToken == cts.Token)))
+            .Returns(CreateAsyncUnaryCall(expectedResponse));
+
+        var actual = await _sut.UpdateOrderAsync(request, cts.Token);
+
+        Assert.That(actual, Is.SameAs(expectedResponse));
+        _clientMock.VerifyAll();
+    }
+
+    [Test]
+    public async Task GetOrderInvoiceAsync_PassesStrictDeadlineAndCancellationToken()
+    {
+        using var cts = new CancellationTokenSource();
+        var request = new GetOrderInvoiceRequest { OrderCode = "ord-4" };
+        var expectedResponse = new GetOrderInvoiceResponse { FileName = "invoice-ord-4.pdf" };
+        var expectedDeadline = _fixedNow.UtcDateTime.AddSeconds(7);
+
+        _clientMock
+            .Setup(c => c.GetOrderInvoiceAsync(
+                request,
+                It.Is<CallOptions>(o => o.Deadline == expectedDeadline && o.CancellationToken == cts.Token)))
+            .Returns(CreateAsyncUnaryCall(expectedResponse));
+
+        var actual = await _sut.GetOrderInvoiceAsync(request, cts.Token);
+
+        Assert.That(actual, Is.SameAs(expectedResponse));
+        _clientMock.VerifyAll();
+    }
+
+    [Test]
     public void NullRequests_ThrowArgumentNullException()
     {
         Assert.ThrowsAsync<ArgumentNullException>(() => _sut.CreateOrderAsync(null!, CancellationToken.None));
         Assert.ThrowsAsync<ArgumentNullException>(() => _sut.GetOrderAsync(null!, CancellationToken.None));
         Assert.ThrowsAsync<ArgumentNullException>(() => _sut.ListOrdersAsync(null!, CancellationToken.None));
+        Assert.ThrowsAsync<ArgumentNullException>(() => _sut.UpdateOrderAsync(null!, CancellationToken.None));
+        Assert.ThrowsAsync<ArgumentNullException>(() => _sut.GetOrderInvoiceAsync(null!, CancellationToken.None));
     }
 
     private static AsyncUnaryCall<TResponse> CreateAsyncUnaryCall<TResponse>(TResponse response) =>

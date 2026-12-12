@@ -23,5 +23,15 @@ public sealed class OrderSummaryView
 
     public OrderStatus Status { get; init; }
 
+    public string? CallbackUrl { get; init; }
+
     public DateTime CreatedAt { get; init; }
+
+    public DateTime UpdatedAt { get; init; }
+
+    public string? InvoiceBlobName { get; init; }
+
+    public int InvoiceVersion { get; init; }
+
+    public DateTime? InvoiceGeneratedAt { get; init; }
 }

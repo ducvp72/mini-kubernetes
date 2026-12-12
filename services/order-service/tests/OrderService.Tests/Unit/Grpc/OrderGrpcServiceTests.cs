@@ -108,10 +108,27 @@ public sealed class OrderGrpcServiceTests
     public async Task GetOrder_FoundAndNotFound_MapsCorrectly()
     {
         var orderCode = Guid.NewGuid().ToString("D");
+        var invoiceDto = new InvoiceInfoDto(
+            $"orders/2026/11/{orderCode}/invoice-v1.pdf",
+            1,
+            FixedUtc.AddSeconds(2),
+            "application/pdf",
+            $"/api/v1/orders/{orderCode}/invoice");
+
         _appServiceMock
             .Setup(x => x.GetOrderAsync(orderCode, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new OrderDetailsDto(
-                orderCode, "cust-1", "SKU-1", 3, 10.5m, 31.5m, DomainOrderStatus.Confirmed, null, FixedUtc, FixedUtc.AddSeconds(2)));
+            .ReturnsAsync(new OrderItemDto(
+                orderCode,
+                "cust-1",
+                "SKU-1",
+                3,
+                10.5m,
+                31.5m,
+                DomainOrderStatus.Confirmed,
+                null,
+                FixedUtc,
+                FixedUtc.AddSeconds(2),
+                invoiceDto));
 
         var response = await _sut.GetOrder(new GetOrderRequest { OrderCode = orderCode }, _context);
 
@@ -122,6 +139,10 @@ public sealed class OrderGrpcServiceTests
             Assert.That(response.Order.UnitPrice, Is.EqualTo("10.50"));
             Assert.That(response.Order.TotalAmount, Is.EqualTo("31.50"));
             Assert.That(response.Order.CallbackUrl, Is.EqualTo(string.Empty));
+            Assert.That(response.Order.Invoice, Is.Not.Null);
+            Assert.That(response.Order.Invoice.Version, Is.EqualTo(1u));
+            Assert.That(response.Order.Invoice.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(response.Order.Invoice.DownloadPath, Is.EqualTo($"/api/v1/orders/{orderCode}/invoice"));
         });
 
         _appServiceMock
@@ -133,17 +154,21 @@ public sealed class OrderGrpcServiceTests
     }
 
     [Test]
-    public async Task ListOrders_MapsResponseAndErrors()
+    public async Task ListOrders_MapsUnifiedOrderItemResponseAndErrors()
     {
-        var item = new OrderSummaryDto(
-            Guid.NewGuid().ToString("D"),
+        var orderCode = Guid.NewGuid().ToString("D");
+        var item = new OrderItemDto(
+            orderCode,
             "cust-1",
             "SKU-1",
             2,
             20m,
             40m,
             DomainOrderStatus.Failed,
-            FixedUtc);
+            "https://cb.example/hook",
+            FixedUtc,
+            FixedUtc.AddSeconds(5),
+            new InvoiceInfoDto($"orders/2026/11/{orderCode}/invoice-v1.pdf", 1, FixedUtc.AddSeconds(5), "application/pdf", $"/api/v1/orders/{orderCode}/invoice"));
 
         _appServiceMock
             .Setup(x => x.ListOrdersAsync(It.IsAny<ListOrdersQuery>(), It.IsAny<CancellationToken>()))
@@ -156,6 +181,10 @@ public sealed class OrderGrpcServiceTests
             Assert.That(response.Items, Has.Count.EqualTo(1));
             Assert.That(response.Items[0].Status, Is.EqualTo(ProtoOrderStatus.Failed));
             Assert.That(response.Items[0].TotalAmount, Is.EqualTo("40.00"));
+            Assert.That(response.Items[0].CallbackUrl, Is.EqualTo("https://cb.example/hook"));
+            Assert.That(response.Items[0].UpdatedAtUnixMs, Is.EqualTo(new DateTimeOffset(FixedUtc.AddSeconds(5)).ToUnixTimeMilliseconds()));
+            Assert.That(response.Items[0].Invoice, Is.Not.Null);
+            Assert.That(response.Items[0].Invoice.BlobName, Is.EqualTo($"orders/2026/11/{orderCode}/invoice-v1.pdf"));
             Assert.That(response.NextCursor, Is.EqualTo("next-tok"));
             Assert.That(response.PrevCursor, Is.EqualTo("prev-tok"));
             Assert.That(response.HasNext, Is.True);
@@ -168,6 +197,113 @@ public sealed class OrderGrpcServiceTests
 
         var timeout = Assert.ThrowsAsync<RpcException>(() => _sut.ListOrders(new ListOrdersRequest { PageSize = 10 }, _context));
         Assert.That(timeout!.StatusCode, Is.EqualTo(StatusCode.DeadlineExceeded));
+    }
+
+    [Test]
+    public async Task UpdateOrder_MapsRequestResponseAndConcurrencyErrors()
+    {
+        var orderCode = Guid.NewGuid().ToString("D");
+        _appServiceMock
+            .Setup(x => x.UpdateOrderAsync(
+                It.Is<UpdateOrderCommand>(c =>
+                    c.OrderCode == orderCode &&
+                    c.Sku == "SKU-2" &&
+                    c.Quantity == 5 &&
+                    c.UnitPrice == 12.50m &&
+                    c.CallbackUrl == "https://cb.example/v2" &&
+                    c.Status == DomainOrderStatus.Confirmed),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new OrderItemDto(
+                orderCode,
+                "cust-1",
+                "SKU-2",
+                5,
+                12.50m,
+                62.50m,
+                DomainOrderStatus.Confirmed,
+                "https://cb.example/v2",
+                FixedUtc,
+                FixedUtc.AddSeconds(10),
+                null));
+
+        var response = await _sut.UpdateOrder(new UpdateOrderRequest
+        {
+            OrderCode = orderCode,
+            Sku = "SKU-2",
+            Quantity = 5,
+            UnitPrice = "12.50",
+            CallbackUrl = "https://cb.example/v2",
+            Status = ProtoOrderStatus.Confirmed
+        }, _context);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.Order.OrderCode, Is.EqualTo(orderCode));
+            Assert.That(response.Order.TotalAmount, Is.EqualTo("62.50"));
+            Assert.That(response.Order.Status, Is.EqualTo(ProtoOrderStatus.Confirmed));
+            Assert.That(response.Order.Invoice, Is.Null);
+        });
+
+        var badPrice = Assert.ThrowsAsync<RpcException>(() => _sut.UpdateOrder(new UpdateOrderRequest
+        {
+            OrderCode = orderCode,
+            Sku = "SKU-2",
+            Quantity = 1,
+            UnitPrice = "bad"
+        }, _context));
+        Assert.That(badPrice!.StatusCode, Is.EqualTo(StatusCode.InvalidArgument));
+
+        _appServiceMock
+            .Setup(x => x.UpdateOrderAsync(It.IsAny<UpdateOrderCommand>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ConcurrencyConflictException("stale row_version"));
+
+        var aborted = Assert.ThrowsAsync<RpcException>(() => _sut.UpdateOrder(new UpdateOrderRequest
+        {
+            OrderCode = orderCode,
+            Sku = "SKU-2",
+            Quantity = 1,
+            UnitPrice = "10.00",
+            Status = ProtoOrderStatus.Confirmed
+        }, _context));
+        Assert.That(aborted!.StatusCode, Is.EqualTo(StatusCode.Aborted));
+    }
+
+    [Test]
+    public async Task GetOrderInvoice_MapsBytesAndFailedPreconditionOrNotFoundErrors()
+    {
+        var orderCode = Guid.NewGuid().ToString("D");
+        var pdfBytes = "%PDF-1.4\n%%EOF\n"u8.ToArray();
+        var invoiceDto = new InvoiceInfoDto(
+            $"orders/2026/11/{orderCode}/invoice-v2.pdf",
+            2,
+            FixedUtc,
+            "application/pdf",
+            $"/api/v1/orders/{orderCode}/invoice");
+
+        _appServiceMock
+            .Setup(x => x.GetOrderInvoiceAsync(orderCode, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetOrderInvoiceResult(
+                pdfBytes,
+                "application/pdf",
+                $"invoice-{orderCode}-v2.pdf",
+                invoiceDto));
+
+        var response = await _sut.GetOrderInvoice(new GetOrderInvoiceRequest { OrderCode = orderCode }, _context);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.Content.ToByteArray(), Is.EqualTo(pdfBytes));
+            Assert.That(response.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(response.FileName, Is.EqualTo($"invoice-{orderCode}-v2.pdf"));
+            Assert.That(response.Invoice.Version, Is.EqualTo(2u));
+        });
+
+        _appServiceMock
+            .Setup(x => x.GetOrderInvoiceAsync(orderCode, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvoiceUnavailableException("disabled"));
+
+        var precond = Assert.ThrowsAsync<RpcException>(() => _sut.GetOrderInvoice(new GetOrderInvoiceRequest { OrderCode = orderCode }, _context));
+        Assert.That(precond!.StatusCode, Is.EqualTo(StatusCode.FailedPrecondition));
     }
 
     [Test]
@@ -312,6 +448,8 @@ public sealed class OrderGrpcServiceTests
         using var scope = provider.CreateScope();
         Assert.That(scope.ServiceProvider.GetRequiredService<IOrderApplicationService>(), Is.Not.Null);
         Assert.That(scope.ServiceProvider.GetRequiredService<ICursorTokenCodec>(), Is.Not.Null);
+        Assert.That(scope.ServiceProvider.GetRequiredService<IInvoicePdfGenerator>(), Is.Not.Null);
+        Assert.That(scope.ServiceProvider.GetRequiredService<IInvoiceStorageService>(), Is.Not.Null);
         Assert.That(scope.ServiceProvider.GetRequiredService<ReadinessState>(), Is.Not.Null);
     }
 

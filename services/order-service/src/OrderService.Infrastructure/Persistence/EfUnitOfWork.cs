@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using OrderService.Domain.Repositories;
 
@@ -46,6 +47,19 @@ public sealed class EfUnitOfWork : IUnitOfWork
     {
         return HasSqlErrorNumber(exception, SqlServerDeadlockErrorCode) ||
                HasSqlErrorNumber(exception, SqlServerLockTimeoutErrorCode);
+    }
+
+    public bool IsConcurrencyConflictException(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current is DbUpdateConcurrencyException)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool HasSqlErrorNumber(Exception exception, int targetErrorCode)
