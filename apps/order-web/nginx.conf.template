@@ -1,0 +1,46 @@
+server {
+    listen 80;
+    server_name _;
+
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    location = /healthz {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"alive"}';
+    }
+
+    location = /readyz {
+        access_log off;
+        default_type application/json;
+        return 200 '{"status":"ready"}';
+    }
+
+    location /web-api/ {
+        set $open_api_upstream "${OPEN_API_UPSTREAM}";
+        rewrite ^/web-api/(.*)$ /api/$1 break;
+        proxy_pass $open_api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location /api/ {
+        set $open_api_upstream "${OPEN_API_UPSTREAM}";
+        proxy_pass $open_api_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

@@ -1,0 +1,76 @@
+# Azure Pipelines — webhook-service (mirrors .github/workflows/ci-webhook-service.yml)
+# Auto-CD enabled:
+# - PR to develop/main -> go vet/build/test + dry-run Docker build check
+# - Push/merge to develop -> ACR/Docker Hub push + staging GitOps PR
+# - Push/merge to main -> ACR/Docker Hub push + production GitOps PR
+# - Manual run -> uses UI parameter selections
+
+trigger:
+  batch: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - services/webhook-service
+      - proto/webhook/v1
+      - .azure-pipelines/ci-webhook-service.yml
+      - .azure-pipelines/templates/go-ci.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+pr:
+  autoCancel: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - services/webhook-service
+      - proto/webhook/v1
+      - .azure-pipelines/ci-webhook-service.yml
+      - .azure-pipelines/templates/go-ci.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+
+parameters:
+  - name: targetEnvironment
+    displayName: 'Target Environment (Manual run override)'
+    type: string
+    default: 'staging'
+    values:
+      - staging
+      - production
+  - name: pushImage
+    displayName: 'Push Docker image to ACR (Manual run override)'
+    type: boolean
+    default: false
+  - name: updateGitOps
+    displayName: 'Update GitOps Kustomize tag via GitHub PR (Manual run override)'
+    type: boolean
+    default: false
+
+jobs:
+  - template: templates/go-ci.yml
+    parameters:
+      serviceName: 'webhook-service'
+      workingDirectory: 'services/webhook-service'
+      goVersion: '1.26'
+
+  - template: templates/docker-deploy.yml
+    parameters:
+      dependsOn:
+        - GoCI
+      serviceName: 'webhook-service'
+      dockerfile: 'services/webhook-service/Dockerfile'
+      ${{ if eq(variables['Build.Reason'], 'Manual') }}:
+        targetEnvironment: '${{ parameters.targetEnvironment }}'
+        pushImage: ${{ parameters.pushImage }}
+        updateGitOps: ${{ parameters.updateGitOps }}
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main')) }}:
+        targetEnvironment: 'production'
+        pushImage: true
+        updateGitOps: true
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/develop')) }}:
+        targetEnvironment: 'staging'
+        pushImage: true
+        updateGitOps: true
+      ${{ else }}:
+        targetEnvironment: 'staging'
+        pushImage: false
+        updateGitOps: false

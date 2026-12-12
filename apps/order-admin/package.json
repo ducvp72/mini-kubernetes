@@ -1,0 +1,19 @@
+{
+  "name": "order-admin",
+  "version": "1.0.0",
+  "description": "Express SSR and AngularJS 1.x Order Admin portal for mini-kubernetes",
+  "private": true,
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js",
+    "test:coverage": "node --test --experimental-test-coverage tests/*.test.js"
+  },
+  "dependencies": {
+    "angular": "^1.8.3",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}

@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-api
+  labels:
+    app: open-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: open-api
+  template:
+    metadata:
+      labels:
+        app: open-api
+    spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: open-api
+          matchLabelKeys:
+            - pod-template-hash
+      containers:
+        - name: open-api
+          image: open-api:latest
+          imagePullPolicy: Always
+          env:
+            - name: APP_ENV
+              value: "staging"
+            - name: ASPNETCORE_ENVIRONMENT
+              value: "Production"
+            - name: ASPNETCORE_URLS
+              value: "http://0.0.0.0:8080"
+            - name: OrderService__Address
+              value: "http://order-service:5001"
+            - name: OrderService__TimeoutSeconds
+              value: "10"
+            - name: Swagger__Enabled
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: open-api
+  labels:
+    app: open-api
+spec:
+  type: ClusterIP
+  selector:
+    app: open-api
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+      appProtocol: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: open-api-pdb
+  labels:
+    app: open-api
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: open-api
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: open-api-hpa
+  labels:
+    app: open-api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: open-api
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

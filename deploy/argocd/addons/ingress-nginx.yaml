@@ -1,0 +1,88 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ingress-nginx
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: cluster-addons
+  source:
+    repoURL: https://kubernetes.github.io/ingress-nginx
+    chart: ingress-nginx
+    targetRevision: 4.14.5
+    helm:
+      releaseName: ingress-nginx
+      valuesObject:
+        controller:
+          replicaCount: 2
+          minAvailable: 1
+          ingressClassResource:
+            name: nginx
+            enabled: true
+            default: true
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/component: controller
+                  app.kubernetes.io/name: ingress-nginx
+                  app.kubernetes.io/instance: ingress-nginx
+              matchLabelKeys:
+                - pod-template-hash
+          service:
+            type: LoadBalancer
+            externalTrafficPolicy: Local
+            annotations:
+              service.beta.kubernetes.io/azure-load-balancer-health-probe-request-path: /healthz
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          config:
+            # Explicit L7 load balancing algorithm across Pod endpoints (alternative: "ewma" for latency-aware routing)
+            load-balance: "round_robin"
+            keep-alive: "75"
+            keep-alive-requests: "1000"
+            upstream-keepalive-connections: "64"
+            upstream-keepalive-requests: "1000"
+            proxy-body-size: "1m"
+            use-forwarded-headers: "true"
+          metrics:
+            enabled: true
+            serviceMonitor:
+              enabled: true
+              scrapeInterval: 10s
+          extraArgs:
+            # Record metrics for IP-based / wildcard Ingresses without high-cardinality host label explosions
+            metrics-per-host: "false"
+          admissionWebhooks:
+            patch:
+              enabled: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ingress-nginx
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 1m

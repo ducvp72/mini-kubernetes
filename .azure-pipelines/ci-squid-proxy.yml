@@ -1,0 +1,80 @@
+# Azure Pipelines — squid-proxy (Centralized Egress Forward Proxy)
+# Auto-CD enabled:
+# - PR to develop/main -> Squid ACL syntax check + dry-run Docker build check
+# - Push/merge to develop -> ACR/Docker Hub push + staging GitOps PR
+# - Push/merge to main -> ACR/Docker Hub push + production GitOps PR
+# - Manual run -> uses UI parameter selections
+
+trigger:
+  batch: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - infra/squid
+      - .azure-pipelines/ci-squid-proxy.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+pr:
+  autoCancel: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - infra/squid
+      - .azure-pipelines/ci-squid-proxy.yml
+      - .azure-pipelines/templates/docker-deploy.yml
+
+parameters:
+  - name: targetEnvironment
+    displayName: 'Target Environment (Manual run override)'
+    type: string
+    default: 'staging'
+    values:
+      - staging
+      - production
+  - name: pushImage
+    displayName: 'Push Docker image to ACR (Manual run override)'
+    type: boolean
+    default: false
+  - name: updateGitOps
+    displayName: 'Update GitOps Kustomize tag via GitHub PR (Manual run override)'
+    type: boolean
+    default: false
+
+jobs:
+  - job: SquidValidate
+    displayName: 'Validate Squid Configs'
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+      - checkout: self
+
+      - bash: |
+          set -euo pipefail
+          chmod +x infra/squid/validate.sh
+          ./infra/squid/validate.sh
+        displayName: 'Run Squid config parser validation'
+
+  - template: templates/docker-deploy.yml
+    parameters:
+      dependsOn:
+        - SquidValidate
+      serviceName: 'squid-proxy'
+      dockerfile: 'infra/squid/Dockerfile'
+      context: 'infra/squid'
+      ${{ if eq(variables['Build.Reason'], 'Manual') }}:
+        targetEnvironment: '${{ parameters.targetEnvironment }}'
+        pushImage: ${{ parameters.pushImage }}
+        updateGitOps: ${{ parameters.updateGitOps }}
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/main')) }}:
+        targetEnvironment: 'production'
+        pushImage: true
+        updateGitOps: true
+      ${{ elseif and(ne(variables['Build.Reason'], 'PullRequest'), eq(variables['Build.SourceBranch'], 'refs/heads/develop')) }}:
+        targetEnvironment: 'staging'
+        pushImage: true
+        updateGitOps: true
+      ${{ else }}:
+        targetEnvironment: 'staging'
+        pushImage: false
+        updateGitOps: false

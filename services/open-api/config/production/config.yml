@@ -1,0 +1,26 @@
+# Production Kubernetes (AKS) configuration for open-api.
+# Mounted or selected via APP_ENV=production (or CONFIG_PATH from a ConfigMap).
+
+server:
+  port: 8080
+  allowedHosts: "*"
+
+orderService:
+  address: "http://order-service.mini-k8s-prod.svc.cluster.local:5001"
+  timeoutSeconds: 5
+  maxRetryAttempts: 2
+  initialBackoffMs: 50
+  maxBackoffMs: 500
+
+rateLimiting:
+  permitLimit: 5000
+  windowSeconds: 1
+  queueLimit: 0
+
+swagger:
+  enabled: false
+
+logging:
+  default: "Information"
+  microsoftAspNetCore: "Warning"
+  grpc: "Warning"

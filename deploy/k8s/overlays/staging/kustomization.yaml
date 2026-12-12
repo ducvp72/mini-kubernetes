@@ -1,0 +1,52 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: mini-k8s-staging
+resources:
+  - namespace.yaml
+  - ../../base
+  - sqlserver.yaml
+  - ingress.yaml
+images:
+  - name: order-service
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-service
+    newTag: staging-12ed2ef
+  - name: open-api
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/open-api
+    newTag: staging-12ed2ef
+  - name: webhook-service
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/webhook-service
+    newTag: staging-12ed2ef
+  - name: squid-proxy
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/squid-proxy
+    newTag: staging-12ed2ef
+  - name: order-web
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-web
+    newTag: staging-12ed2ef
+  - name: order-admin
+    newName: acrminik8sstaging-cjftbrfrepakapgn.azurecr.io/order-admin
+    newTag: staging-12ed2ef
+patches:
+  - target:
+      kind: Deployment
+      name: order-service
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: order-service
+      spec:
+        template:
+          spec:
+            containers:
+              - name: order-service
+                env:
+                  - name: APP_ENV
+                    value: "staging"
+                  - name: Database__ApplyMigrationsOnStartup
+                    value: "true"
+                  - name: Swagger__Enabled
+                    value: "true"
+                  - name: Grpc__EnableReflection
+                    value: "true"
+                  - name: InvoiceStorage__ServiceUri
+                    value: "https://stminik8sstaging.blob.core.windows.net"

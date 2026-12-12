@@ -1,0 +1,9 @@
+# Staging Kubernetes defaults for webhook-service.
+grpc_port: 5002
+health_port: 8082
+max_concurrent_callbacks: 128
+callback_timeout_ms: 3000
+callback_max_attempts: 3
+callback_base_backoff_ms: 150
+shutdown_timeout_ms: 15000
+swagger_enabled: true

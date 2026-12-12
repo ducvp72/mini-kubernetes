@@ -1,0 +1,85 @@
+# Azure Pipelines — Infra & Compose Validation (mirrors .github/workflows/ci-infra.yml)
+# Auto-CI enabled on PRs and pushes to develop/main for infra and deployment paths.
+
+trigger:
+  batch: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - deploy
+      - infra/terraform
+      - infra/squid
+      - docker-compose.yml
+      - .azure-pipelines/ci-infra.yml
+pr:
+  autoCancel: true
+  branches:
+    include: [develop, main]
+  paths:
+    include:
+      - deploy
+      - infra/terraform
+      - infra/squid
+      - docker-compose.yml
+      - .azure-pipelines/ci-infra.yml
+
+jobs:
+  - job: ValidateInfra
+    displayName: 'Validate Compose, Kustomize & Terraform'
+    pool:
+      vmImage: 'ubuntu-latest'
+    steps:
+      - checkout: self
+
+      - bash: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml config -q
+        displayName: 'Validate Docker Compose topology'
+
+      - bash: |
+          set -euo pipefail
+          for env in staging production; do
+            dir="deploy/k8s/overlays/${env}"
+            if [ -d "${dir}" ]; then
+              echo "Validating ${dir}..."
+              kubectl kustomize "${dir}" >/dev/null
+            else
+              echo "Skipping ${dir} (not present yet)"
+            fi
+          done
+
+          for env in staging production addons; do
+            dir="deploy/argocd/${env}"
+            if [ -d "${dir}" ]; then
+              echo "Validating ${dir}..."
+              kubectl kustomize "${dir}" >/dev/null
+            else
+              echo "Skipping ${dir} (not present yet)"
+            fi
+          done
+        displayName: 'Validate Kubernetes & Argo CD Kustomize overlays'
+
+      - bash: |
+          set -euo pipefail
+          if [ ! -d "infra/terraform" ]; then
+            echo "Skipping Terraform validation (infra/terraform not present yet)"
+            exit 0
+          fi
+
+          if ! command -v terraform >/dev/null 2>&1; then
+            echo "Installing Terraform CLI 1.17.3..."
+            TF_VERSION="1.17.3"
+            curl -fsSL "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip" -o /tmp/terraform.zip
+            unzip -qo /tmp/terraform.zip -d /tmp/tf-bin
+            chmod +x /tmp/tf-bin/terraform
+            export PATH="/tmp/tf-bin:${PATH}"
+          fi
+
+          terraform fmt -check -recursive infra/terraform
+          for tfdir in $(find infra/terraform -name '*.tf' -exec dirname {} \; | sort -u); do
+            echo "Validating ${tfdir}..."
+            terraform -chdir="${tfdir}" init -backend=false -input=false >/dev/null
+            terraform -chdir="${tfdir}" validate
+          done
+        displayName: 'Validate Terraform stacks'

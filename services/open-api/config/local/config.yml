@@ -1,0 +1,26 @@
+# Local development & Docker Compose defaults for open-api.
+# In Docker Compose, OrderService__Address=http://order-service:5001 overrides orderService.address.
+
+server:
+  port: 8080
+  allowedHosts: "*"
+
+orderService:
+  address: "http://localhost:5001"
+  timeoutSeconds: 5
+  maxRetryAttempts: 2
+  initialBackoffMs: 50
+  maxBackoffMs: 500
+
+rateLimiting:
+  permitLimit: 1000
+  windowSeconds: 1
+  queueLimit: 0
+
+swagger:
+  enabled: true
+
+logging:
+  default: "Information"
+  microsoftAspNetCore: "Warning"
+  grpc: "Warning"

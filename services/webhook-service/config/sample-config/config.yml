@@ -1,0 +1,40 @@
+# Sample configuration template for webhook-service.
+# Resolution order:
+#   1. CONFIG_PATH environment variable (e.g., K8s ConfigMap mount path)
+#   2. APP_ENV environment variable (local | staging | production; defaults to local)
+#      -> config/<env>/config.yml
+#
+# Every field below may be overridden via its corresponding environment variable.
+# No secrets are stored in this file.
+
+# TCP port for the plaintext h2c gRPC server (1..65535, must differ from health_port).
+# Env override: GRPC_PORT
+grpc_port: 5002
+
+# TCP port for HTTP /healthz and /readyz probes (1..65535, must differ from grpc_port).
+# Env override: HEALTH_PORT
+health_port: 8082
+
+# Maximum number of concurrent outbound HTTP callback deliveries (1..10000).
+# Env override: MAX_CONCURRENT_CALLBACKS
+max_concurrent_callbacks: 64
+
+# Per-attempt outbound HTTP callback timeout in milliseconds (1..60000).
+# Env override: CALLBACK_TIMEOUT_MS
+callback_timeout_ms: 3000
+
+# Maximum delivery attempts per callback including initial attempt (1..10).
+# Env override: CALLBACK_MAX_ATTEMPTS
+callback_max_attempts: 3
+
+# Base exponential retry backoff in milliseconds (1..30000).
+# Env override: CALLBACK_BASE_BACKOFF_MS
+callback_base_backoff_ms: 100
+
+# Maximum graceful gRPC drain timeout on SIGINT/SIGTERM in milliseconds (1..60000).
+# Env override: SHUTDOWN_TIMEOUT_MS
+shutdown_timeout_ms: 10000
+
+# Enable /swagger UI and /swagger/v1/swagger.json on the HTTP health port.
+# Env override: SWAGGER_ENABLED
+swagger_enabled: true

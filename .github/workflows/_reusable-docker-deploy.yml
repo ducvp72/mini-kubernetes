@@ -1,0 +1,379 @@
+name: Reusable — Docker Build & Push (Azure ACR + Docker Hub)
+
+on:
+  workflow_call:
+    inputs:
+      service_name:
+        description: Logical service name (e.g., open-api, order-service, webhook-service)
+        required: true
+        type: string
+      dockerfile:
+        description: Relative path to the service Dockerfile
+        required: true
+        type: string
+      context:
+        description: Docker build context directory
+        required: false
+        default: "."
+        type: string
+      target_environment:
+        description: Target GitHub Environment (staging for develop, production for main)
+        required: true
+        type: string
+      push_image:
+        description: Whether to push the built image (false on PRs, true on develop/main)
+        required: false
+        default: false
+        type: boolean
+      platforms:
+        description: Target container platform(s)
+        required: false
+        default: "linux/amd64"
+        type: string
+    secrets:
+      AZURE_CLIENT_ID:
+        description: Entra ID Application (client) ID for OIDC federated login
+        required: false
+      AZURE_TENANT_ID:
+        description: Entra ID Directory (tenant) ID
+        required: false
+      AZURE_SUBSCRIPTION_ID:
+        description: Azure Subscription ID
+        required: false
+      ACR_LOGIN_SERVER:
+        description: Azure Container Registry login server (e.g., myacr.azurecr.io)
+        required: false
+      DOCKERHUB_USERNAME:
+        description: Docker Hub username (secondary tracking mirror)
+        required: false
+      DOCKERHUB_TOKEN:
+        description: Docker Hub Personal Access Token (secondary tracking mirror)
+        required: false
+      GITOPS_TOKEN:
+        description: Optional Fine-Grained PAT (contents:write + bypass) for direct GitOps tag commits to protected branches; when unset, opens a GitOps PR with GITHUB_TOKEN
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  docker-build-check:
+    name: Docker Build Check (${{ inputs.service_name }})
+    if: ${{ !inputs.push_image }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Dockerfile exists on branch
+        id: check
+        env:
+          SERVICE_NAME: ${{ inputs.service_name }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+        run: |
+          if [ -f "$DOCKERFILE" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "### Skipped ${SERVICE_NAME} Docker Build Check" >> "$GITHUB_STEP_SUMMARY"
+            echo "\`${DOCKERFILE}\` is not present on this branch yet." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.check.outputs.exists == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build container image (PR verification, no push)
+        if: steps.check.outputs.exists == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: false
+          cache-from: type=gha,scope=${{ inputs.service_name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
+
+  docker-build-push:
+    name: Docker Build & Push (${{ inputs.service_name }} -> ${{ inputs.target_environment }})
+    if: ${{ inputs.push_image }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target_environment }}
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve image metadata, Dockerfile presence, and registry credentials
+        id: meta
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          ACR_LOGIN_SERVER: ${{ secrets.ACR_LOGIN_SERVER }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -f "$DOCKERFILE" ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [ "$TARGET_ENV" = "production" ]; then
+            ENV_PREFIX="prod"
+          else
+            ENV_PREFIX="staging"
+          fi
+
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "env_prefix=${ENV_PREFIX}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$AZURE_CLIENT_ID" ] && [ -n "$AZURE_TENANT_ID" ] && [ -n "$AZURE_SUBSCRIPTION_ID" ] && [ -n "$ACR_LOGIN_SERVER" ]; then
+            echo "has_acr=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_acr=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "has_dockerhub=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_dockerhub=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Docker Buildx
+        if: steps.meta.outputs.exists == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      # --- Primary Registry: Azure Container Registry (used by AKS) ---
+      - name: Azure OIDC Login
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr == 'true'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Log in to Azure Container Registry
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr == 'true'
+        env:
+          ACR_LOGIN_SERVER: ${{ secrets.ACR_LOGIN_SERVER }}
+        run: |
+          ACR_HOST="${ACR_LOGIN_SERVER%%.*}"
+          ACR_NAME="${ACR_HOST%%-*}"
+          az acr login --name "$ACR_NAME"
+
+      - name: Build and push image to Azure Container Registry (primary for AKS)
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: true
+          tags: |
+            ${{ secrets.ACR_LOGIN_SERVER }}/${{ inputs.service_name }}:${{ steps.meta.outputs.env_prefix }}-${{ steps.meta.outputs.short_sha }}
+            ${{ secrets.ACR_LOGIN_SERVER }}/${{ inputs.service_name }}:${{ steps.meta.outputs.env_prefix }}-latest
+          cache-from: type=gha,scope=${{ inputs.service_name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
+
+      # --- Secondary Registry: Docker Hub (tracking mirror; reuses Buildx cache) ---
+      - name: Log in to Docker Hub
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push image to Docker Hub (tracking mirror)
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_dockerhub == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/mini-k8s-${{ inputs.service_name }}:${{ steps.meta.outputs.env_prefix }}-${{ steps.meta.outputs.short_sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/mini-k8s-${{ inputs.service_name }}:${{ steps.meta.outputs.env_prefix }}-latest
+          cache-from: type=gha,scope=${{ inputs.service_name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
+
+      # --- Fallback when neither registry is configured yet ---
+      - name: Build image without push (no registry secrets configured yet)
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr != 'true' && steps.meta.outputs.has_dockerhub != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.dockerfile }}
+          platforms: ${{ inputs.platforms }}
+          push: false
+          cache-from: type=gha,scope=${{ inputs.service_name }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.service_name }}
+
+      - name: Update GitOps Kustomize image tag
+        id: gitops
+        if: steps.meta.outputs.exists == 'true' && steps.meta.outputs.has_acr == 'true'
+        env:
+          SERVICE_NAME: ${{ inputs.service_name }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          NEW_TAG: ${{ steps.meta.outputs.env_prefix }}-${{ steps.meta.outputs.short_sha }}
+          TARGET_BRANCH: ${{ github.ref_name }}
+          GITOPS_TOKEN: ${{ secrets.GITOPS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          KUSTOMIZATION="deploy/k8s/overlays/${TARGET_ENV}/kustomization.yaml"
+          if [ ! -f "$KUSTOMIZATION" ] || ! yq -e '.images[] | select(.name == strenv(SERVICE_NAME))' "$KUSTOMIZATION" >/dev/null 2>&1; then
+            echo "status=skipped" >> "$GITHUB_OUTPUT"
+            echo "detail=No Kustomize image entry for ${SERVICE_NAME} in ${KUSTOMIZATION} yet" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          yq -i '(.images[] | select(.name == strenv(SERVICE_NAME))).newTag = strenv(NEW_TAG)' "$KUSTOMIZATION"
+          kubectl kustomize "deploy/k8s/overlays/${TARGET_ENV}" >/dev/null
+
+          if git diff --quiet "$KUSTOMIZATION"; then
+            echo "status=unchanged" >> "$GITHUB_OUTPUT"
+            echo "detail=${SERVICE_NAME} already at ${NEW_TAG}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # GitOps auth mode:
+          # - If GITOPS_TOKEN (PAT with bypass permission) is set in Environment secrets -> push directly to target branch.
+          # - Otherwise -> fall back to built-in GH_TOKEN (github.token) to open a GitOps PR (auto-merged on staging, manual on production).
+          if [ -n "$GITOPS_TOKEN" ]; then
+            git remote set-url origin "https://x-access-token:${GITOPS_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            git add "$KUSTOMIZATION"
+            git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+            pushed=false
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${TARGET_BRANCH}"; then
+                pushed=true
+                break
+              fi
+              echo "Push attempt ${attempt} failed; rebasing onto origin/${TARGET_BRANCH}..."
+              git pull --rebase origin "$TARGET_BRANCH"
+            done
+            if [ "$pushed" != "true" ]; then
+              echo "::error::Failed to push GitOps commit to ${TARGET_BRANCH} after 3 attempts"
+              exit 1
+            fi
+            echo "status=direct-push" >> "$GITHUB_OUTPUT"
+            echo "detail=Pushed ${NEW_TAG} directly to ${TARGET_BRANCH}" >> "$GITHUB_OUTPUT"
+          else
+            # Fallback mode using built-in GH_TOKEN (safe for protected branches without managing a PAT)
+            # Tag-scoped branch avoids force-pushing so global "Block force pushes" rulesets are respected.
+            PR_BRANCH="gitops/${TARGET_ENV}-${SERVICE_NAME}-${NEW_TAG}"
+            if git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
+              echo "Remote branch ${PR_BRANCH} already exists; reusing it without force-push."
+            else
+              git checkout -B "$PR_BRANCH"
+              git add "$KUSTOMIZATION"
+              git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+              git push origin "$PR_BRANCH"
+            fi
+
+            PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+            PR_BODY="Automated GitOps image tag update from commit \`${GITHUB_SHA}\`.\n\n- **Service:** \`${SERVICE_NAME}\`\n- **Environment:** \`${TARGET_ENV}\`\n- **New Tag:** \`${NEW_TAG}\`"
+
+            PR_STATUS=""
+            PR_URL=""
+            EXISTING_PR=$(gh pr list --head "$PR_BRANCH" --base "$TARGET_BRANCH" --state open --json number --jq '.[0].number // empty')
+            if [ -n "$EXISTING_PR" ]; then
+              gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")"
+              PR_URL=$(gh pr view "$EXISTING_PR" --json url --jq '.url')
+              PR_STATUS="pr-updated"
+            else
+              if PR_URL=$(gh pr create --base "$TARGET_BRANCH" --head "$PR_BRANCH" --title "$PR_TITLE" --body "$(printf '%b' "$PR_BODY")" 2>/dev/null); then
+                PR_STATUS="pr-created"
+              else
+                echo "::warning::Unable to create GitOps PR automatically. Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General."
+                echo "status=pr-failed-permission" >> "$GITHUB_OUTPUT"
+                echo "detail=Enable 'Allow GitHub Actions to create and approve pull requests' in Repo Settings -> Actions -> General" >> "$GITHUB_OUTPUT"
+              fi
+            fi
+
+            if [ -n "$PR_URL" ]; then
+              if [ "$TARGET_ENV" = "staging" ]; then
+                MERGED=false
+                if gh pr merge "$PR_URL" --auto --squash 2>&1; then
+                  PR_STATUS="${PR_STATUS}+auto-merge"
+                  for _ in 1 2 3 4 5; do
+                    sleep 3
+                    STATE=$(gh pr view "$PR_URL" --json state --jq '.state' 2>/dev/null || true)
+                    if [ "$STATE" = "MERGED" ]; then
+                      MERGED=true
+                      PR_STATUS="${PR_STATUS}+merged"
+                      break
+                    fi
+                  done
+                elif gh pr merge "$PR_URL" --squash 2>&1; then
+                  MERGED=true
+                  PR_STATUS="${PR_STATUS}+merged"
+                else
+                  echo "::warning::Could not enable auto-merge or merge ${PR_URL} (enable 'Allow auto-merge' in Repo Settings -> General, or merge manually if a human review is required)."
+                fi
+
+                if [ "$MERGED" = "true" ] && git ls-remote --exit-code --heads origin "$PR_BRANCH" >/dev/null 2>&1; then
+                  if git push origin --delete "$PR_BRANCH" 2>&1; then
+                    PR_STATUS="${PR_STATUS}+branch-deleted"
+                  else
+                    echo "::warning::Merged ${PR_URL} but failed to delete remote branch ${PR_BRANCH} (check Repository Ruleset 'Restrict deletions' target branches)."
+                  fi
+                fi
+              fi
+              echo "status=${PR_STATUS}" >> "$GITHUB_OUTPUT"
+              echo "detail=${PR_URL}" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Write job summary
+        env:
+          SERVICE_NAME: ${{ inputs.service_name }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          TARGET_ENV: ${{ inputs.target_environment }}
+          EXISTS: ${{ steps.meta.outputs.exists }}
+          HAS_ACR: ${{ steps.meta.outputs.has_acr }}
+          HAS_DOCKERHUB: ${{ steps.meta.outputs.has_dockerhub }}
+          ENV_PREFIX: ${{ steps.meta.outputs.env_prefix }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          GITOPS_STATUS: ${{ steps.gitops.outputs.status }}
+          GITOPS_DETAIL: ${{ steps.gitops.outputs.detail }}
+        run: |
+          if [ "$EXISTS" != "true" ]; then
+            cat <<EOF >> "$GITHUB_STEP_SUMMARY"
+          ### Skipped ${SERVICE_NAME} Docker Build & Push (${TARGET_ENV})
+          \`${DOCKERFILE}\` is not present on this branch yet.
+          EOF
+            exit 0
+          fi
+
+          echo "### Image Push Summary — ${SERVICE_NAME} (${TARGET_ENV})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$HAS_ACR" = "true" ]; then
+            echo "- **Azure ACR (primary for AKS):** pushed \`${SERVICE_NAME}:${ENV_PREFIX}-${SHORT_SHA}\` and \`${SERVICE_NAME}:${ENV_PREFIX}-latest\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **GitOps Manifest Update:** \`${GITOPS_STATUS}\` (${GITOPS_DETAIL})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **Azure ACR:** skipped (configure \`AZURE_CLIENT_ID\`, \`AZURE_TENANT_ID\`, \`AZURE_SUBSCRIPTION_ID\`, \`ACR_LOGIN_SERVER\` in env \`${TARGET_ENV}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          if [ "$HAS_DOCKERHUB" = "true" ]; then
+            echo "- **Docker Hub (tracking mirror):** pushed \`mini-k8s-${SERVICE_NAME}:${ENV_PREFIX}-${SHORT_SHA}\` and \`mini-k8s-${SERVICE_NAME}:${ENV_PREFIX}-latest\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "- **Docker Hub:** skipped (\`DOCKERHUB_USERNAME\` / \`DOCKERHUB_TOKEN\` not set in env \`${TARGET_ENV}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,281 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    container_name: mini-k8s-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-admin@123456}"
+    ports:
+      - "${MSSQL_HOST_PORT:-1433}:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1 -U sa -P \"$$MSSQL_SA_PASSWORD\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 25
+      start_period: 20s
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.12
+    container_name: mini-k8s-redpanda
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:19092
+      - --advertise-kafka-addr=INTERNAL://redpanda:9092,EXTERNAL://localhost:19092
+      - --pandaproxy-addr=0.0.0.0:8082
+      - --advertise-pandaproxy-addr=localhost:8082
+    ports:
+      - "${REDPANDA_EXTERNAL_PORT:-19092}:19092"
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redpanda-init:
+    image: redpandadata/redpanda:v24.2.12
+    container_name: mini-k8s-redpanda-init
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        rpk topic create order.created -p 6 -r 1 --brokers redpanda:9092 || true
+        rpk topic create order.updated -p 6 -r 1 --brokers redpanda:9092 || true
+        rpk topic describe order.created --brokers redpanda:9092
+        rpk topic describe order.updated --brokers redpanda:9092
+    restart: "no"
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.33.0
+    container_name: mini-k8s-azurite
+    restart: unless-stopped
+    command:
+      - azurite-blob
+      - --blobHost
+      - 0.0.0.0
+      - --blobPort
+      - "10000"
+      - --location
+      - /data
+      - --loose
+    ports:
+      - "${AZURITE_BLOB_PORT:-10000}:10000"
+    volumes:
+      - azurite_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"const net=require('net');const s=net.connect(10000,'127.0.0.1',()=>process.exit(0));s.on('error',()=>process.exit(1));\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  kafka-ui:
+    image: redpandadata/console:v2.7.2
+    container_name: mini-k8s-kafka-ui
+    restart: unless-stopped
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKERS: "redpanda:9092"
+      KAFKA_SCHEMAREGISTRY_ENABLED: "false"
+      REDPANDA_ADMINAPI_ENABLED: "true"
+      REDPANDA_ADMINAPI_URLS: "http://redpanda:9644"
+      SERVER_LISTENPORT: "8080"
+    ports:
+      - "${KAFKA_UI_PORT:-8085}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/admin/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  mock-webhook:
+    image: mendhak/http-https-echo:35
+    container_name: mini-k8s-mock-webhook
+    restart: unless-stopped
+    environment:
+      HTTP_PORT: "8090"
+      LOG_WITHOUT_NEWLINE: "true"
+    ports:
+      - "${MOCK_WEBHOOK_PORT:-8090}:8090"
+
+  squid-proxy:
+    build:
+      context: infra/squid
+      dockerfile: Dockerfile
+    container_name: mini-k8s-squid-proxy
+    restart: unless-stopped
+    ports:
+      - "${SQUID_PROXY_PORT:-3128}:3128"
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 3128 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  webhook-service:
+    build:
+      context: .
+      dockerfile: services/webhook-service/Dockerfile
+    container_name: mini-k8s-webhook-service
+    restart: unless-stopped
+    depends_on:
+      squid-proxy:
+        condition: service_healthy
+      mock-webhook:
+        condition: service_started
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      GRPC_PORT: "5002"
+      HEALTH_PORT: "8082"
+      MAX_CONCURRENT_CALLBACKS: "64"
+      CALLBACK_TIMEOUT_MS: "3000"
+      CALLBACK_MAX_ATTEMPTS: "3"
+      HTTP_PROXY: "http://squid-proxy:3128"
+      HTTPS_PROXY: "http://squid-proxy:3128"
+      NO_PROXY: "localhost,127.0.0.1"
+    ports:
+      - "${WEBHOOK_GRPC_PORT:-5002}:5002"
+      - "${WEBHOOK_HEALTH_PORT:-8082}:8082"
+    healthcheck:
+      test: ["CMD", "/webhook-service", "--healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  order-service:
+    build:
+      context: .
+      dockerfile: services/order-service/Dockerfile
+    container_name: mini-k8s-order-service
+    restart: unless-stopped
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redpanda-init:
+        condition: service_completed_successfully
+      azurite:
+        condition: service_healthy
+      webhook-service:
+        condition: service_healthy
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__OrderDb: "Server=sqlserver,1433;Database=${MSSQL_DATABASE:-mini_k8s_local};User Id=sa;Password=${MSSQL_SA_PASSWORD:-admin@123456};Encrypt=True;TrustServerCertificate=True;Connection Timeout=15;"
+      Kafka__BootstrapServers: "redpanda:9092"
+      Kafka__Topic: "order.created"
+      Kafka__OrderUpdatedTopic: "order.updated"
+      Kafka__ConsumerGroupId: "order-service-workers"
+      InvoiceStorage__Enabled: "${INVOICE_STORAGE_ENABLED:-true}"
+      InvoiceStorage__ConnectionString: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+      InvoiceStorage__ContainerName: "invoices"
+      WebhookClient__Address: "http://webhook-service:5002"
+      WebhookClient__TimeoutSeconds: "10"
+      Outbox__BatchSize: "100"
+      Outbox__PollIntervalMs: "200"
+      Database__ApplyMigrationsOnStartup: "true"
+      Grpc__Port: "5001"
+      Health__Port: "8081"
+    ports:
+      - "${ORDER_GRPC_PORT:-5001}:5001"
+      - "${ORDER_HEALTH_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+
+  open-api:
+    build:
+      context: .
+      dockerfile: services/open-api/Dockerfile
+    container_name: mini-k8s-open-api
+    restart: unless-stopped
+    depends_on:
+      order-service:
+        condition: service_healthy
+    environment:
+      APP_ENV: "${APP_ENV:-local}"
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: "http://0.0.0.0:8080"
+      OrderService__Address: "http://order-service:5001"
+      OrderService__TimeoutSeconds: "5"
+      RateLimiting__PermitLimit: "1000"
+      RateLimiting__WindowSeconds: "1"
+      RateLimiting__QueueLimit: "0"
+    ports:
+      - "${OPEN_API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+
+  order-web:
+    build:
+      context: apps/order-web
+      dockerfile: Dockerfile
+    container_name: mini-k8s-order-web
+    restart: unless-stopped
+    depends_on:
+      open-api:
+        condition: service_healthy
+    environment:
+      OPEN_API_UPSTREAM: "http://open-api:8080"
+    ports:
+      - "${ORDER_WEB_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  order-admin:
+    build:
+      context: apps/order-admin
+      dockerfile: Dockerfile
+    container_name: mini-k8s-order-admin
+    restart: unless-stopped
+    depends_on:
+      open-api:
+        condition: service_healthy
+    environment:
+      PORT: "3001"
+      OPEN_API_URL: "http://open-api:8080"
+      BASE_PATH: "/admin"
+    ports:
+      - "${ORDER_ADMIN_PORT:-3002}:3001"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+volumes:
+  sqlserver_data:
+  azurite_data:
