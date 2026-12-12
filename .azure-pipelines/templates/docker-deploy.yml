@@ -226,11 +226,11 @@ jobs:
                   else
                     git checkout -B "${PR_BRANCH}"
                     git add "${KUSTOMIZATION}"
-                    git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+                    git commit -m "chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG} [skip ci]"
                     git push origin "${PR_BRANCH}"
                   fi
 
-                  PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG}"
+                  PR_TITLE="chore(gitops): bump ${SERVICE_NAME} (${TARGET_ENV}) image to ${NEW_TAG} [skip ci]"
                   PR_BODY="Automated Azure Pipelines GitOps image tag update from commit \`${SOURCE_SHA}\`.\n\n- **Service:** \`${SERVICE_NAME}\`\n- **Environment:** \`${TARGET_ENV}\`\n- **New Tag:** \`${NEW_TAG}\`"
 
                   PR_URL=""

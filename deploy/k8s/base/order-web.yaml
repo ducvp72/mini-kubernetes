@@ -29,8 +29,12 @@ spec:
           image: order-web:latest
           imagePullPolicy: Always
           env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: OPEN_API_UPSTREAM
-              value: "http://open-api:8080"
+              value: "http://open-api.$(POD_NAMESPACE).svc.cluster.local:8080"
           ports:
             - name: http
               containerPort: 80
